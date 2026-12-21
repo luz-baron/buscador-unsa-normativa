@@ -1,8 +1,8 @@
 import MiniSearch from 'minisearch';
 import {
   sanitizeSearchInput,
-  type OrdenanzaCompleta,
-} from '../schemas/ordenanza';
+  type NormaCompleta,
+} from '../schemas/norma';
 
 export interface SearchFilters {
   query: string;
@@ -14,7 +14,7 @@ export interface SearchFilters {
 }
 
 export interface SearchHit {
-  ordenanza: OrdenanzaCompleta;
+  norma: NormaCompleta;
   score: number;
   matchedTerms: string[];
   snippet: string;
@@ -43,7 +43,7 @@ function extractQueryTerms(query: string): string[] {
   return Array.from(new Set(meaningful.length > 0 ? meaningful : tokens));
 }
 
-function matchesFilters(item: OrdenanzaCompleta, filters: SearchFilters): boolean {
+function matchesFilters(item: NormaCompleta, filters: SearchFilters): boolean {
   if (filters.organismo !== 'TODOS' && item.organismo !== filters.organismo) {
     return false;
   }
@@ -70,14 +70,14 @@ function matchesFilters(item: OrdenanzaCompleta, filters: SearchFilters): boolea
   return true;
 }
 
-export class OrdenanzasSearchEngine {
-  private readonly miniSearch: MiniSearch<OrdenanzaCompleta>;
-  private readonly byId: Map<string, OrdenanzaCompleta>;
-  private readonly orderedAll: OrdenanzaCompleta[];
+export class NormativaSearchEngine {
+  private readonly miniSearch: MiniSearch<NormaCompleta>;
+  private readonly byId: Map<string, NormaCompleta>;
+  private readonly orderedAll: NormaCompleta[];
 
-  constructor(ordenanzas: OrdenanzaCompleta[]) {
-    this.byId = new Map(ordenanzas.map((item) => [item.id, item]));
-    this.orderedAll = [...ordenanzas].sort((a, b) => {
+  constructor(normas: NormaCompleta[]) {
+    this.byId = new Map(normas.map((item) => [item.id, item]));
+    this.orderedAll = [...normas].sort((a, b) => {
       const yearDiff = (b.anio ?? 0) - (a.anio ?? 0);
       if (yearDiff !== 0) return yearDiff;
       const numA = Number.parseInt(a.numero, 10) || 0;
@@ -85,7 +85,7 @@ export class OrdenanzasSearchEngine {
       return numB - numA;
     });
 
-    this.miniSearch = new MiniSearch<OrdenanzaCompleta>({
+    this.miniSearch = new MiniSearch<NormaCompleta>({
       fields: ['numero', 'titulo', 'organismo', 'tipo'],
       storeFields: ['id'],
       tokenize: tokenizeNormalized,
@@ -98,7 +98,7 @@ export class OrdenanzasSearchEngine {
       },
     });
 
-    this.miniSearch.addAll(ordenanzas);
+    this.miniSearch.addAll(normas);
   }
 
   getAvailableYears(): number[] {
@@ -180,8 +180,8 @@ export class OrdenanzasSearchEngine {
     if (!cleanQuery) {
       return this.orderedAll
         .filter((item) => matchesFilters(item, filters))
-        .map((ordenanza) => ({
-          ordenanza,
+        .map((norma) => ({
+          norma,
           score: 0,
           matchedTerms: [],
           snippet: '',
@@ -207,11 +207,11 @@ export class OrdenanzasSearchEngine {
 
     const hits: SearchHit[] = [];
     for (const res of effectiveResults) {
-      const ordenanza = this.byId.get(String(res.id));
-      if (!ordenanza || !matchesFilters(ordenanza, filters)) continue;
+      const norma = this.byId.get(String(res.id));
+      if (!norma || !matchesFilters(norma, filters)) continue;
 
       hits.push({
-        ordenanza,
+        norma,
         score: res.score,
         matchedTerms: Array.from(
           new Set([...queryTerms, ...res.terms.map((t) => normalizeForMatch(t))]),

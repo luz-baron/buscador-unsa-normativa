@@ -1,15 +1,15 @@
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { OrdenanzasSearchEngine, type SearchHit } from '../lib/searchEngine';
+import { NormativaSearchEngine, type SearchHit } from '../lib/searchEngine';
 import {
   parseDataset,
   sanitizeSearchInput,
-  type OrdenanzaCompleta,
-} from '../schemas/ordenanza';
+  type NormaCompleta,
+} from '../schemas/norma';
 import { AnimatedCounter } from './AnimatedCounter';
 import { HighlightText } from './HighlightText';
 import { ArrowRightIcon, CloseIcon, DocumentIcon, SearchIcon } from './Icons';
-import { VisorOrdenanza } from './VisorOrdenanza';
+import { VisorNorma } from './VisorNorma';
 
 const PAGE_SIZE = 30;
 
@@ -31,8 +31,8 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
-export function BuscadorOrdenanzas() {
-  const [normas, setNormas] = useState<OrdenanzaCompleta[]>([]);
+export function BuscadorNormativa() {
+  const [normas, setNormas] = useState<NormaCompleta[]>([]);
   const [cargando, setCargando] = useState(true);
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
@@ -79,7 +79,7 @@ export function BuscadorOrdenanzas() {
         const raw: unknown = await res.json();
         if (!active) return;
         const parsed = parseDataset(raw);
-        setNormas(parsed.ordenanzas);
+        setNormas(parsed.normas);
       } catch (err) {
         if (!active) return;
         setErrorCarga(
@@ -95,7 +95,7 @@ export function BuscadorOrdenanzas() {
     };
   }, []);
 
-  const engine = useMemo(() => new OrdenanzasSearchEngine(normas), [normas]);
+  const engine = useMemo(() => new NormativaSearchEngine(normas), [normas]);
   const years = useMemo(() => engine.getAvailableYears(), [engine]);
   const organismos = useMemo(() => engine.getAvailableOrganismos(), [engine]);
   const tipos = useMemo(() => engine.getAvailableTipos(), [engine]);
@@ -436,10 +436,10 @@ export function BuscadorOrdenanzas() {
           {visibles.length > 0 && (
             <ol class="grid gap-3">
               {visibles.map((hit, idx) => {
-                const { ordenanza, matchedTerms } = hit;
+                const { norma, matchedTerms } = hit;
                 return (
                   <motion.li
-                    key={`${filterSignature}-${ordenanza.id}`}
+                    key={`${filterSignature}-${norma.id}`}
                     initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={
@@ -451,16 +451,16 @@ export function BuscadorOrdenanzas() {
                   >
                     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-[#E2E8F0] pb-2.5 md:col-span-3 md:flex-col md:border-r md:border-b-0 md:pr-4 md:pb-0">
                       <span class="font-[family-name:var(--font-display)] text-lg font-bold tracking-tight text-[#0F172A]">
-                        N° {ordenanza.numero}
+                        N° {norma.numero}
                       </span>
                       <time class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#475569]">
-                        {formatDateLabel(ordenanza.fecha, ordenanza.anio)}
+                        {formatDateLabel(norma.fecha, norma.anio)}
                       </time>
                     </div>
 
                     <div class="min-w-0 space-y-1.5 md:col-span-6">
                       <h3 class="font-[family-name:var(--font-display)] text-base leading-snug font-semibold text-[#0F172A] sm:text-lg">
-                        <HighlightText text={ordenanza.titulo} terms={matchedTerms} />
+                        <HighlightText text={norma.titulo} terms={matchedTerms} />
                       </h3>
                     </div>
 
@@ -468,7 +468,7 @@ export function BuscadorOrdenanzas() {
                       <span class="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#065F46]">
                         <DocumentIcon class="h-3.5 w-3.5" />
                         <span>
-                          {ordenanza.organismo} · {ordenanza.tipo}
+                          {norma.organismo} · {norma.tipo}
                         </span>
                       </span>
 
@@ -503,9 +503,9 @@ export function BuscadorOrdenanzas() {
 
         <AnimatePresence>
           {seleccionada && (
-            <VisorOrdenanza
-              key={seleccionada.ordenanza.id}
-              ordenanza={seleccionada.ordenanza}
+            <VisorNorma
+              key={seleccionada.norma.id}
+              norma={seleccionada.norma}
               matchedTerms={seleccionada.matchedTerms}
               onClose={() => setSeleccionada(null)}
             />

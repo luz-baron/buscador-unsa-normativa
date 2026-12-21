@@ -1,5 +1,5 @@
 import { useMemo } from 'preact/hooks';
-import { sanitizePlainText } from '../schemas/ordenanza';
+import { sanitizePlainText } from '../schemas/norma';
 
 interface HighlightTextProps {
   text: string;

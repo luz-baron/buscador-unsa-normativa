@@ -1,11 +1,11 @@
 import { motion, useReducedMotion } from 'framer-motion';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { OrdenanzaCompleta } from '../schemas/ordenanza';
+import type { NormaCompleta } from '../schemas/norma';
 import { HighlightText } from './HighlightText';
 import { CheckIcon, CloseIcon, CopyIcon, DocumentIcon, DownloadIcon } from './Icons';
 
-interface VisorOrdenanzaProps {
-  ordenanza: OrdenanzaCompleta | null;
+interface VisorNormaProps {
+  norma: NormaCompleta | null;
   matchedTerms: string[];
   onClose: () => void;
 }
@@ -18,7 +18,7 @@ function formatFechaDisplay(fecha: string | null, anio: number | null): string {
   return anio ? String(anio) : 'Fecha sin especificar';
 }
 
-export function VisorOrdenanza({ ordenanza, matchedTerms, onClose }: VisorOrdenanzaProps) {
+export function VisorNorma({ norma, matchedTerms, onClose }: VisorNormaProps) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const [copiado, setCopiado] = useState(false);
   const prefersReducedMotion = useReducedMotion();
@@ -29,7 +29,7 @@ export function VisorOrdenanza({ ordenanza, matchedTerms, onClose }: VisorOrdena
   }, [onClose]);
 
   useEffect(() => {
-    if (!ordenanza) return undefined;
+    if (!norma) return undefined;
     document.body.style.overflow = 'hidden';
     setCopiado(false);
     closeBtnRef.current?.focus();
@@ -42,12 +42,12 @@ export function VisorOrdenanza({ ordenanza, matchedTerms, onClose }: VisorOrdena
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = '';
     };
-  }, [ordenanza, handleClose]);
+  }, [norma, handleClose]);
 
-  if (!ordenanza) return null;
+  if (!norma) return null;
 
-  const fechaTexto = formatFechaDisplay(ordenanza.fecha, ordenanza.anio);
-  const referencia = `${ordenanza.organismo} - ${ordenanza.tipo} N° ${ordenanza.numero} (${fechaTexto}) — ${ordenanza.archivo_pdf ?? ''}`;
+  const fechaTexto = formatFechaDisplay(norma.fecha, norma.anio);
+  const referencia = `${norma.organismo} - ${norma.tipo} N° ${norma.numero} (${fechaTexto}) — ${norma.archivo_pdf ?? ''}`;
 
   const handleCopy = async () => {
     try {
@@ -78,18 +78,18 @@ export function VisorOrdenanza({ ordenanza, matchedTerms, onClose }: VisorOrdena
           <div class="space-y-2">
             <div class="flex flex-wrap items-center gap-2 text-xs">
               <span class="rounded-[2px] bg-[#0F172A] px-2.5 py-0.5 font-[family-name:var(--font-display)] font-bold text-white uppercase">
-                N° {ordenanza.numero}
+                N° {norma.numero}
               </span>
               <span class="font-[family-name:var(--font-mono)] font-semibold text-[#475569]">
                 {fechaTexto}
               </span>
               <span class="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-2 py-0.5 font-semibold text-[#065F46]">
                 <DocumentIcon class="h-3.5 w-3.5" />
-                {ordenanza.organismo} · {ordenanza.tipo}
+                {norma.organismo} · {norma.tipo}
               </span>
             </div>
             <h2 class="font-[family-name:var(--font-display)] text-lg font-bold leading-snug text-[#0F172A]">
-              <HighlightText text={ordenanza.titulo} terms={matchedTerms} />
+              <HighlightText text={norma.titulo} terms={matchedTerms} />
             </h2>
           </div>
 
@@ -110,9 +110,9 @@ export function VisorOrdenanza({ ordenanza, matchedTerms, onClose }: VisorOrdena
               Archivo oficial alojado en el Boletín Oficial de la UNSa.
             </p>
             <div class="flex flex-wrap gap-2">
-              {ordenanza.archivo_pdf && (
+              {norma.archivo_pdf && (
                 <a
-                  href={ordenanza.archivo_pdf}
+                  href={norma.archivo_pdf}
                   target="_blank"
                   rel="noopener noreferrer"
                   class="inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#065F46] px-4 py-2 text-sm font-semibold text-white"
