@@ -1,0 +1,20 @@
+---
+import { BuscadorOrdenanzas } from '../components/BuscadorOrdenanzas';
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Buscador de Ordenanzas Municipales del Concejo Deliberante de Tartagal">
+  <BuscadorOrdenanzas client:only="preact">
+    <div
+      slot="fallback"
+      class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-6 font-[family-name:var(--font-mono)] text-sm text-[#475569]"
+    >
+      Cargando índice municipal de ordenanzas…
+    </div>
+  </BuscadorOrdenanzas>
+  <noscript>
+    <p class="mt-4 rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-4 text-sm font-medium text-[#B45309]">
+      Active JavaScript para utilizar el buscador interactivo de ordenanzas municipales.
+    </p>
+  </noscript>
+</Layout>

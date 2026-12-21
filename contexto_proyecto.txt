@@ -1,0 +1,2577 @@
+﻿
+
+===== astro.config.mjs =====
+
+import { defineConfig } from 'astro/config';
+import preact from '@astrojs/preact';
+import tailwindcss from '@tailwindcss/vite';
+
+export default defineConfig({
+  integrations: [preact({ compat: true })],
+  vite: {
+    plugins: [tailwindcss()],
+  },
+});
+
+
+===== src\components\AnimatedCounter.tsx =====
+
+import { useReducedMotion } from 'framer-motion';
+import { useEffect, useRef, useState } from 'preact/hooks';
+
+interface AnimatedCounterProps {
+  value: number;
+  durationMs?: number;
+}
+
+export function AnimatedCounter({ value, durationMs = 650 }: AnimatedCounterProps) {
+  const prefersReducedMotion = useReducedMotion();
+  const [displayValue, setDisplayValue] = useState(value);
+  const currentRef = useRef(value);
+
+  useEffect(() => {
+    if (prefersReducedMotion || value === currentRef.current) {
+      currentRef.current = value;
+      setDisplayValue(value);
+      return undefined;
+    }
+
+    const startValue = currentRef.current;
+    const delta = value - startValue;
+    let rafId = 0;
+    let startTime: number | null = null;
+
+    const tick = (now: number) => {
+      if (startTime === null) startTime = now;
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = Math.round(startValue + delta * eased);
+
+      currentRef.current = next;
+      setDisplayValue(next);
+
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        currentRef.current = value;
+        setDisplayValue(value);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [value, durationMs, prefersReducedMotion]);
+
+  return <span class="tabular-nums">{displayValue.toLocaleString('es-AR')}</span>;
+}
+
+
+===== src\components\BuscadorOrdenanzas.tsx =====
+
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import {
+  OrdenanzasSearchEngine,
+  type EstadoFiltro,
+  type SearchHit,
+} from '../lib/searchEngine';
+import {
+  parseDataset,
+  sanitizeSearchInput,
+  type OrdenanzaCompleta,
+} from '../schemas/ordenanza';
+import { AnimatedCounter } from './AnimatedCounter';
+import { HighlightText } from './HighlightText';
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  CloseIcon,
+  DocumentIcon,
+  SearchIcon,
+} from './Icons';
+import { VisorOrdenanza } from './VisorOrdenanza';
+
+const PAGE_SIZE = 30;
+
+const ESTADO_OPCIONES: ReadonlyArray<{
+  value: EstadoFiltro;
+  label: string;
+}> = [
+  { value: 'todos', label: 'Todas' },
+  { value: 'digital', label: 'Con PDF digital' },
+  { value: 'presencial', label: 'Solo consulta presencial' },
+];
+
+function formatDateLabel(fecha: string | null, anio: number | null): string {
+  if (fecha && /^\d{4}-\d{2}-\d{2}/.test(fecha)) {
+    const [y, m, d] = fecha.slice(0, 10).split('-');
+    if (y && m && d) return `${d}/${m}/${y}`;
+  }
+  return anio ? String(anio) : 'S/F';
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+export function BuscadorOrdenanzas() {
+  const [ordenanzas, setOrdenanzas] = useState<OrdenanzaCompleta[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState<string | null>(null);
+  const [erroresValidacion, setErroresValidacion] = useState(0);
+
+  const [query, setQuery] = useState('');
+  const [anio, setAnio] = useState<number | null>(null);
+  const [fechaDesde, setFechaDesde] = useState('');
+  const [fechaHasta, setFechaHasta] = useState('');
+  const [estado, setEstado] = useState<EstadoFiltro>('todos');
+  const [limiteVisible, setLimiteVisible] = useState(PAGE_SIZE);
+  const [seleccionada, setSeleccionada] = useState<SearchHit | null>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === '/' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !seleccionada &&
+        !isEditableElement(event.target)
+      ) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+
+    document.addEventListener('keydown', handleGlobalKeyDown);
+    return () => document.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [seleccionada]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function cargarDatos() {
+      try {
+        setCargando(true);
+        setErrorCarga(null);
+        const [resIndice, resOcr] = await Promise.all([
+          fetch('/data/indice_maestro.json'),
+          fetch('/data/textos_ocr.json'),
+        ]);
+
+        if (!resIndice.ok || !resOcr.ok) {
+          throw new Error('No se pudieron obtener los índices del archivo municipal.');
+        }
+
+        const [rawIndice, rawOcr]: [unknown, unknown] = await Promise.all([
+          resIndice.json(),
+          resOcr.json(),
+        ]);
+
+        if (!active) return;
+
+        const parsed = parseDataset(rawIndice, rawOcr);
+        setOrdenanzas(parsed.ordenanzas);
+        setErroresValidacion(parsed.erroresValidacion);
+      } catch (err) {
+        if (!active) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Error inesperado al cargar el catálogo de ordenanzas.';
+        setErrorCarga(msg);
+      } finally {
+        if (active) setCargando(false);
+      }
+    }
+
+    void cargarDatos();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const engine = useMemo(() => new OrdenanzasSearchEngine(ordenanzas), [ordenanzas]);
+  const years = useMemo(() => engine.getAvailableYears(), [engine]);
+  const stats = useMemo(() => engine.getStats(), [engine]);
+  const topicSuggestions = useMemo(() => engine.getDynamicSuggestions(5), [engine]);
+  const liveSuggestions = useMemo(() => engine.suggest(query, 5), [engine, query]);
+
+  const hits = useMemo(
+    () =>
+      engine.search({
+        query,
+        anio,
+        fechaDesde,
+        fechaHasta,
+        estado,
+      }),
+    [engine, query, anio, fechaDesde, fechaHasta, estado],
+  );
+
+  const visibles = useMemo(() => hits.slice(0, limiteVisible), [hits, limiteVisible]);
+  const filterSignature = `${query}|${anio ?? 'all'}|${fechaDesde}|${fechaHasta}|${estado}`;
+
+  const hasActiveFilters =
+    query.trim().length > 0 ||
+    anio !== null ||
+    fechaDesde.length > 0 ||
+    fechaHasta.length > 0 ||
+    estado !== 'todos';
+
+  const resetFilters = () => {
+    setQuery('');
+    setAnio(null);
+    setFechaDesde('');
+    setFechaHasta('');
+    setEstado('todos');
+    setLimiteVisible(PAGE_SIZE);
+  };
+
+  const applySuggestion = (term: string) => {
+    setQuery(sanitizeSearchInput(term));
+    setLimiteVisible(PAGE_SIZE);
+    searchInputRef.current?.focus();
+  };
+
+  return (
+    <LayoutGroup>
+      <div class="space-y-8">
+        <section
+          aria-label="Buscador principal y métricas del archivo"
+          class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-5 sm:p-6"
+        >
+          <div class="grid gap-6 lg:grid-cols-12 lg:items-start">
+            <div class="space-y-4 lg:col-span-8">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <label
+                  htmlFor="busqueda-ordenanzas"
+                  class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#0F172A] uppercase"
+                >
+                  Búsqueda en digesto municipal
+                </label>
+                <span class="font-[family-name:var(--font-mono)] text-xs text-[#475569]">
+                  Atajo{' '}
+                  <kbd class="rounded-[2px] border border-[#0F172A] bg-[#FAFAFA] px-1.5 py-0.5 text-[11px] font-semibold text-[#0F172A]">
+                    /
+                  </kbd>
+                </span>
+              </div>
+
+              <div class="relative flex items-center">
+                <span class="pointer-events-none absolute left-4 text-[#0F172A]">
+                  <SearchIcon class="h-5 w-5" />
+                </span>
+                <input
+                  ref={searchInputRef}
+                  id="busqueda-ordenanzas"
+                  type="search"
+                  value={query}
+                  aria-keyshortcuts="/"
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  onInput={(e) => {
+                    setQuery(sanitizeSearchInput(e.currentTarget.value));
+                    setLimiteVisible(PAGE_SIZE);
+                  }}
+                  placeholder="Número de ordenanza, materia o palabras del texto..."
+                  class="w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] py-3.5 pr-24 pl-12 text-base font-medium text-[#0F172A] placeholder:text-[#475569]"
+                />
+                {query ? (
+                  <motion.button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setLimiteVisible(PAGE_SIZE);
+                      searchInputRef.current?.focus();
+                    }}
+                    whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.94 }}
+                    aria-label="Borrar texto de búsqueda"
+                    class="absolute right-3 inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+                  >
+                    <CloseIcon class="h-3.5 w-3.5" />
+                    <span>Limpiar</span>
+                  </motion.button>
+                ) : (
+                  !searchFocused && (
+                    <kbd
+                      aria-hidden="true"
+                      class="pointer-events-none absolute right-4 rounded-[2px] border border-[#0F172A] bg-white px-2 py-0.5 font-[family-name:var(--font-mono)] text-xs font-semibold text-[#0F172A]"
+                    >
+                      /
+                    </kbd>
+                  )
+                )}
+              </div>
+
+              <div class="space-y-2" aria-label="Sugerencias de búsqueda">
+                {liveSuggestions.length > 0 ? (
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#065F46]">
+                      Sugerencias:
+                    </span>
+                    {liveSuggestions.map((sug) => (
+                      <motion.button
+                        key={sug}
+                        type="button"
+                        onClick={() => applySuggestion(sug)}
+                        whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+                        class="rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-2.5 py-1 text-xs font-semibold text-[#065F46] transition-colors hover:bg-[#065F46] hover:text-white"
+                      >
+                        {sug}
+                      </motion.button>
+                    ))}
+                  </div>
+                ) : (
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#475569]">
+                      Temas:
+                    </span>
+                    {topicSuggestions.map((topic) => (
+                      <motion.button
+                        key={topic}
+                        type="button"
+                        onClick={() => applySuggestion(topic)}
+                        whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+                        class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-2.5 py-1 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#0F172A] hover:text-white"
+                      >
+                        {topic}
+                      </motion.button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <aside
+              aria-label="Resumen de ordenanzas indexadas"
+              class="grid grid-cols-3 gap-2.5 border-t border-[#CBD5E1] pt-4 lg:col-span-4 lg:grid-cols-1 lg:border-t-0 lg:border-l-[1.5px] lg:border-l-[#0F172A] lg:pt-0 lg:pl-6"
+            >
+              <div class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3.5 py-2.5">
+                <p class="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider text-[#475569] uppercase">
+                  Total indexadas
+                </p>
+                <p class="mt-0.5 font-[family-name:var(--font-mono)] text-2xl font-semibold text-[#0F172A]">
+                  <AnimatedCounter value={stats.total} />
+                </p>
+              </div>
+              <div class="rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-3.5 py-2.5">
+                <p class="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider text-[#065F46] uppercase">
+                  PDF Digital
+                </p>
+                <p class="mt-0.5 font-[family-name:var(--font-mono)] text-xl font-semibold text-[#065F46]">
+                  <AnimatedCounter value={stats.digitales} />
+                </p>
+              </div>
+              <div class="rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] px-3.5 py-2.5">
+                <p class="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider text-[#B45309] uppercase">
+                  Presencial
+                </p>
+                <p class="mt-0.5 font-[family-name:var(--font-mono)] text-xl font-semibold text-[#B45309]">
+                  <AnimatedCounter value={stats.presenciales} />
+                </p>
+              </div>
+            </aside>
+          </div>
+
+          <div class="mt-6 grid gap-4 border-t-[1.5px] border-[#0F172A] pt-5 sm:grid-cols-2 lg:grid-cols-12">
+            <div class="lg:col-span-2">
+              <label
+                htmlFor="filtro-anio"
+                class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+              >
+                Año
+              </label>
+              <select
+                id="filtro-anio"
+                value={anio ?? ''}
+                onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  setAnio(val ? Number.parseInt(val, 10) : null);
+                  setLimiteVisible(PAGE_SIZE);
+                }}
+                class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm font-semibold text-[#0F172A]"
+              >
+                <option value="">Todos</option>
+                {years.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div class="lg:col-span-2">
+              <label
+                htmlFor="filtro-desde"
+                class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+              >
+                Desde
+              </label>
+              <input
+                id="filtro-desde"
+                type="date"
+                value={fechaDesde}
+                onInput={(e) => {
+                  setFechaDesde(e.currentTarget.value);
+                  setLimiteVisible(PAGE_SIZE);
+                }}
+                class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-[#0F172A]"
+              />
+            </div>
+
+            <div class="lg:col-span-2">
+              <label
+                htmlFor="filtro-hasta"
+                class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+              >
+                Hasta
+              </label>
+              <input
+                id="filtro-hasta"
+                type="date"
+                value={fechaHasta}
+                onInput={(e) => {
+                  setFechaHasta(e.currentTarget.value);
+                  setLimiteVisible(PAGE_SIZE);
+                }}
+                class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-[#0F172A]"
+              />
+            </div>
+
+            <div class="sm:col-span-2 lg:col-span-6">
+              <span
+                id="filtro-estado-label"
+                class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+              >
+                Modalidad de acceso
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby="filtro-estado-label"
+                class="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-3"
+              >
+                {ESTADO_OPCIONES.map((opt) => {
+                  const active = estado === opt.value;
+                  return (
+                    <motion.button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setEstado(opt.value);
+                        setLimiteVisible(PAGE_SIZE);
+                      }}
+                      whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.97 }}
+                      class={`relative overflow-hidden rounded-[2px] border-[1.5px] border-[#0F172A] px-3 py-2 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'text-white'
+                          : 'bg-[#FAFAFA] text-[#0F172A] hover:bg-[#E2E8F0]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          {...(prefersReducedMotion
+                            ? {}
+                            : { layoutId: 'filtro-estado-activo' })}
+                          transition={{ duration: 0.18, ease: 'easeOut' }}
+                          aria-hidden="true"
+                          class={`absolute inset-0 ${
+                            opt.value === 'digital'
+                              ? 'bg-[#065F46]'
+                              : opt.value === 'presencial'
+                                ? 'bg-[#B45309]'
+                                : 'bg-[#0F172A]'
+                          }`}
+                        />
+                      )}
+                      <span class="relative z-10">{opt.label}</span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-label="Resultados del catálogo legislativo" class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b-[1.5px] border-[#0F172A] pb-3 text-sm">
+            <p aria-live="polite" class="font-[family-name:var(--font-mono)] font-semibold text-[#0F172A]">
+              {cargando
+                ? 'Cargando índice municipal…'
+                : `${hits.length.toLocaleString('es-AR')} ${
+                    hits.length === 1 ? 'ordenanza encontrada' : 'ordenanzas encontradas'
+                  }`}
+            </p>
+            <div class="flex flex-wrap items-center gap-3">
+              {erroresValidacion > 0 && (
+                <p class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#B45309]">
+                  {erroresValidacion} registros malformados omitidos.
+                </p>
+              )}
+              {hasActiveFilters && (
+                <motion.button
+                  type="button"
+                  onClick={resetFilters}
+                  whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+                  class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-3 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+                >
+                  Restablecer filtros
+                </motion.button>
+              )}
+            </div>
+          </div>
+
+          {errorCarga && (
+            <div
+              role="alert"
+              class="rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-4 text-sm font-medium text-[#B45309]"
+            >
+              {errorCarga}
+            </div>
+          )}
+
+          {!cargando && !errorCarga && ordenanzas.length === 0 && (
+            <div class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-6 text-sm leading-relaxed text-[#475569]">
+              <p class="font-[family-name:var(--font-display)] text-base font-bold text-[#0F172A]">
+                Catálogo aún sin datos cargados
+              </p>
+              <p class="mt-1">
+                Ejecute <code>scripts/procesar_ordenanzas.py</code> para generar{' '}
+                <code>src/data/indice_maestro.json</code> y{' '}
+                <code>src/data/textos_ocr.json</code>.
+              </p>
+            </div>
+          )}
+
+          {!cargando && ordenanzas.length > 0 && hits.length === 0 && (
+            <div
+              role="status"
+              class="space-y-4 rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-6"
+            >
+              <div class="space-y-1">
+                <h2 class="font-[family-name:var(--font-display)] text-xl font-bold text-[#0F172A]">
+                  Sin coincidencias para la consulta actual
+                </h2>
+                <p class="text-sm text-[#475569]">
+                  Pruebe quitar alguno de los filtros activos, revisar la ortografía o buscar por otro término general.
+                </p>
+              </div>
+
+              <div class="flex flex-wrap gap-2">
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    class="inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+                  >
+                    <CloseIcon class="h-3.5 w-3.5" />
+                    <span>Quitar búsqueda: “{query}”</span>
+                  </button>
+                )}
+                {anio !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setAnio(null)}
+                    class="inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+                  >
+                    <CloseIcon class="h-3.5 w-3.5" />
+                    <span>Quitar año: {anio}</span>
+                  </button>
+                )}
+                {(fechaDesde || fechaHasta) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFechaDesde('');
+                      setFechaHasta('');
+                    }}
+                    class="inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+                  >
+                    <CloseIcon class="h-3.5 w-3.5" />
+                    <span>Quitar rango de fechas</span>
+                  </button>
+                )}
+                {estado !== 'todos' && (
+                  <button
+                    type="button"
+                    onClick={() => setEstado('todos')}
+                    class="inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+                  >
+                    <CloseIcon class="h-3.5 w-3.5" />
+                    <span>Incluir digitales y presenciales</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  class="rounded-[2px] border-[1.5px] border-[#065F46] bg-[#065F46] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#044E3A]"
+                >
+                  Ver todas las ordenanzas
+                </button>
+              </div>
+            </div>
+          )}
+
+          {visibles.length > 0 && (
+            <ol class="grid gap-3">
+              {visibles.map((hit, idx) => {
+                const { ordenanza, matchedTerms, snippet } = hit;
+                const isSelected = seleccionada?.ordenanza.id === ordenanza.id;
+                return (
+                  <motion.li
+                    key={`${filterSignature}-${ordenanza.id}`}
+                    {...(prefersReducedMotion || isSelected
+                      ? {}
+                      : { layoutId: `ord-shell-${ordenanza.id}` })}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : {
+                            duration: 0.18,
+                            delay: Math.min(idx * 0.02, 0.22),
+                            ease: 'easeOut',
+                          }
+                    }
+                    class="grid grid-cols-1 items-center gap-4 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-4 transition-all hover:-translate-x-[3px] hover:-translate-y-[3px] hover:shadow-[4px_4px_0px_#0F172A] sm:p-5 md:grid-cols-12"
+                  >
+                    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-[#E2E8F0] pb-2.5 md:col-span-3 md:flex-col md:border-r md:border-b-0 md:pr-4 md:pb-0">
+                      <span class="font-[family-name:var(--font-display)] text-lg font-bold tracking-tight text-[#0F172A]">
+                        Ord. N° {ordenanza.numero}
+                      </span>
+                      <time class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#475569]">
+                        {formatDateLabel(ordenanza.fecha, ordenanza.anio)}
+                      </time>
+                    </div>
+
+                    <div class="min-w-0 space-y-1.5 md:col-span-6">
+                      <h3 class="font-[family-name:var(--font-display)] text-base leading-snug font-semibold text-[#0F172A] sm:text-lg">
+                        <HighlightText text={ordenanza.titulo} terms={matchedTerms} />
+                      </h3>
+                      {snippet && matchedTerms.length > 0 && (
+                        <p class="text-sm leading-relaxed text-[#475569]">
+                          <HighlightText text={snippet} terms={matchedTerms} />
+                        </p>
+                      )}
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2.5 md:col-span-3 md:flex-col md:items-end">
+                      {ordenanza.disponible_digital ? (
+                        <span class="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#065F46]">
+                          <DocumentIcon class="h-3.5 w-3.5" />
+                          <span>PDF Digital</span>
+                        </span>
+                      ) : (
+                        <span class="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] px-2.5 py-0.5 text-xs font-semibold text-[#B45309]">
+                          <BuildingIcon class="h-3.5 w-3.5" />
+                          <span>Presencial</span>
+                        </span>
+                      )}
+
+                      <motion.button
+                        type="button"
+                        onClick={() => setSeleccionada(hit)}
+                        whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+                        class={`inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] px-3.5 py-2 text-xs font-semibold transition-colors ${
+                          ordenanza.disponible_digital
+                            ? 'border-[#065F46] bg-[#065F46] text-white hover:bg-[#044E3A]'
+                            : 'border-[#0F172A] bg-[#FAFAFA] text-[#0F172A] hover:bg-[#0F172A] hover:text-white'
+                        }`}
+                      >
+                        <span>
+                          {ordenanza.disponible_digital ? 'Leer / Descargar' : 'Ver referencia'}
+                        </span>
+                        <ArrowRightIcon class="h-3.5 w-3.5" />
+                      </motion.button>
+                    </div>
+                  </motion.li>
+                );
+              })}
+            </ol>
+          )}
+
+          {hits.length > limiteVisible && (
+            <div class="flex justify-center pt-2">
+              <motion.button
+                type="button"
+                onClick={() => setLimiteVisible((prev) => prev + PAGE_SIZE)}
+                whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.97 }}
+                class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-5 py-2.5 text-sm font-semibold text-[#0F172A] transition-all hover:-translate-x-[2px] hover:-translate-y-[2px] hover:shadow-[3px_3px_0px_#0F172A]"
+              >
+                Mostrar más ordenanzas ({(hits.length - limiteVisible).toLocaleString('es-AR')} restantes)
+              </motion.button>
+            </div>
+          )}
+        </section>
+
+        <AnimatePresence>
+          {seleccionada && (
+            <VisorOrdenanza
+              key={seleccionada.ordenanza.id}
+              ordenanza={seleccionada.ordenanza}
+              matchedTerms={seleccionada.matchedTerms}
+              onClose={() => setSeleccionada(null)}
+            />
+          )}
+        </AnimatePresence>
+      </div>
+    </LayoutGroup>
+  );
+}
+
+
+===== src\components\FontSizeSelector.tsx =====
+
+import { useEffect, useState } from 'preact/hooks';
+
+export type FontScaleKey = 'normal' | 'grande' | 'extra';
+
+const FONT_SCALE_OPTIONS: ReadonlyArray<{
+  key: FontScaleKey;
+  label: string;
+  shortLabel: string;
+  sizePercent: string;
+}> = [
+  { key: 'normal', label: 'Tamaño de texto normal', shortLabel: 'Normal', sizePercent: '100%' },
+  { key: 'grande', label: 'Tamaño de texto grande', shortLabel: 'Grande', sizePercent: '112.5%' },
+  { key: 'extra', label: 'Tamaño de texto extra grande', shortLabel: 'Extra Grande', sizePercent: '125%' },
+];
+
+export const FONT_SCALE_STORAGE_KEY = 'tartagal-font-scale';
+
+function applyFontScale(scale: FontScaleKey): void {
+  const opt = FONT_SCALE_OPTIONS.find((item) => item.key === scale) ?? FONT_SCALE_OPTIONS[0];
+  if (!opt || typeof document === 'undefined') return;
+  document.documentElement.style.fontSize = opt.sizePercent;
+  document.documentElement.dataset.fontScale = opt.key;
+}
+
+export function FontSizeSelector() {
+  const [scale, setScale] = useState<FontScaleKey>('normal');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(FONT_SCALE_STORAGE_KEY);
+      if (saved === 'normal' || saved === 'grande' || saved === 'extra') {
+        setScale(saved);
+        applyFontScale(saved);
+      }
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+  }, []);
+
+  const handleSelect = (next: FontScaleKey) => {
+    setScale(next);
+    applyFontScale(next);
+    try {
+      window.localStorage.setItem(FONT_SCALE_STORAGE_KEY, next);
+    } catch {
+      // Ignorar si localStorage está restringido
+    }
+  };
+
+  return (
+    <div class="flex flex-wrap items-center gap-2">
+      <span
+        id="selector-fuente-label"
+        class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+      >
+        Texto:
+      </span>
+      <div
+        role="radiogroup"
+        aria-labelledby="selector-fuente-label"
+        class="inline-flex rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] p-0.5"
+      >
+        {FONT_SCALE_OPTIONS.map((option) => {
+          const active = scale === option.key;
+          return (
+            <button
+              key={option.key}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              aria-label={option.label}
+              onClick={() => handleSelect(option.key)}
+              class={`rounded-[2px] px-2.5 py-1 text-xs font-semibold transition-colors active:scale-[0.97] ${
+                active
+                  ? 'bg-[#065F46] text-white'
+                  : 'text-[#0F172A] hover:bg-[#E2E8F0]'
+              }`}
+            >
+              {option.shortLabel}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+
+===== src\components\HighlightText.tsx =====
+
+import { useMemo } from 'preact/hooks';
+import { sanitizePlainText } from '../schemas/ordenanza';
+
+interface HighlightTextProps {
+  text: string;
+  terms: string[];
+}
+
+interface TextSegment {
+  text: string;
+  highlighted: boolean;
+}
+
+const MIN_HIGHLIGHT_LENGTH = 3;
+const MAX_HIGHLIGHT_MATCHES = 100;
+
+function splitWithHighlights(rawText: string, terms: string[]): TextSegment[] {
+  const cleanText = sanitizePlainText(rawText);
+  if (!cleanText) return [];
+
+  const normalizedTerms = Array.from(
+    new Set(
+      terms
+        .map((t) =>
+          t
+            .normalize('NFD')
+            .replace(/\p{Diacritic}/gu, '')
+            .toLowerCase()
+            .trim(),
+        )
+        .filter((t) => t.length >= MIN_HIGHLIGHT_LENGTH),
+    ),
+  );
+
+  if (normalizedTerms.length === 0) {
+    return [{ text: cleanText, highlighted: false }];
+  }
+
+  let normText = '';
+  const normToOrigStart: number[] = [];
+  const normToOrigEnd: number[] = [];
+
+  for (let i = 0; i < cleanText.length; i += 1) {
+    const ch = cleanText[i] ?? '';
+    const normCh = ch
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLowerCase();
+
+    for (let j = 0; j < normCh.length; j += 1) {
+      normText += normCh[j];
+      normToOrigStart.push(i);
+      normToOrigEnd.push(i + 1);
+    }
+  }
+
+  const ranges: Array<[number, number]> = [];
+  for (const term of normalizedTerms) {
+    let searchFrom = 0;
+    while (searchFrom < normText.length && ranges.length < MAX_HIGHLIGHT_MATCHES) {
+      const idx = normText.indexOf(term, searchFrom);
+      if (idx === -1) break;
+      const origStart = normToOrigStart[idx];
+      const origEnd = normToOrigEnd[idx + term.length - 1];
+      if (origStart !== undefined && origEnd !== undefined) {
+        ranges.push([origStart, origEnd]);
+      }
+      searchFrom = idx + term.length;
+    }
+    if (ranges.length >= MAX_HIGHLIGHT_MATCHES) break;
+  }
+
+  if (ranges.length === 0) {
+    return [{ text: cleanText, highlighted: false }];
+  }
+
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of ranges) {
+    const prev = merged[merged.length - 1];
+    if (!prev || start > prev[1]) {
+      if (merged.length >= MAX_HIGHLIGHT_MATCHES) break;
+      merged.push([start, end]);
+    } else if (end > prev[1]) {
+      prev[1] = end;
+    }
+  }
+
+  const segments: TextSegment[] = [];
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      segments.push({ text: cleanText.slice(cursor, start), highlighted: false });
+    }
+    segments.push({ text: cleanText.slice(start, end), highlighted: true });
+    cursor = end;
+  }
+  if (cursor < cleanText.length) {
+    segments.push({ text: cleanText.slice(cursor), highlighted: false });
+  }
+
+  return segments;
+}
+
+export function HighlightText({ text, terms }: HighlightTextProps) {
+  const segments = useMemo(() => splitWithHighlights(text, terms), [text, terms]);
+
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.highlighted ? (
+          <mark key={idx} class="ocr-highlight">
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={idx}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+
+===== src\components\Icons.tsx =====
+
+interface IconProps {
+  class?: string;
+}
+
+export function SearchIcon({ class: className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+  );
+}
+
+export function DocumentIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z" />
+      <path d="M14 2v5h5" />
+      <path d="M9 13h6" />
+      <path d="M9 17h4" />
+    </svg>
+  );
+}
+
+export function DownloadIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 19h16" />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    </svg>
+  );
+}
+
+export function CopyIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <rect x="9" y="9" width="11" height="11" rx="1" />
+      <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+export function BuildingIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <path d="M3 21h18" />
+      <path d="M5 21V7l7-4 7 4v14" />
+      <path d="M9 12h1" />
+      <path d="M14 12h1" />
+      <path d="M9 16h1" />
+      <path d="M14 16h1" />
+    </svg>
+  );
+}
+
+export function ArrowRightIcon({ class: className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      class={className}
+    >
+      <path d="M5 12h14" />
+      <path d="m13 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+
+===== src\components\VisorOrdenanza.tsx =====
+
+import { motion, useReducedMotion } from 'framer-motion';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import type { OrdenanzaCompleta } from '../schemas/ordenanza';
+import { HighlightText } from './HighlightText';
+import {
+  BuildingIcon,
+  CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  DocumentIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+} from './Icons';
+
+interface VisorOrdenanzaProps {
+  ordenanza: OrdenanzaCompleta | null;
+  matchedTerms: string[];
+  onClose: () => void;
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function formatFechaDisplay(fecha: string | null, anio: number | null): string {
+  if (fecha && /^\d{4}-\d{2}-\d{2}/.test(fecha)) {
+    const [y, m, d] = fecha.slice(0, 10).split('-');
+    if (y && m && d) return `${d}/${m}/${y}`;
+  }
+  if (fecha) return fecha;
+  if (anio) return String(anio);
+  return 'Fecha sin especificar';
+}
+
+export function VisorOrdenanza({
+  ordenanza,
+  matchedTerms,
+  onClose,
+}: VisorOrdenanzaProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const previousOverflowRef = useRef<string | null>(null);
+  const [copiado, setCopiado] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
+
+  const handleClose = useCallback(() => {
+    const previousOverflow = previousOverflowRef.current;
+    if (previousOverflow !== null) {
+      document.body.style.overflow = previousOverflow;
+      previousOverflowRef.current = null;
+    }
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!ordenanza) return undefined;
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    previousOverflowRef.current = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    setCopiado(false);
+
+    const focusTimer = window.setTimeout(() => {
+      closeBtnRef.current?.focus();
+    }, 20);
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleClose();
+        return;
+      }
+
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+
+      const focusables = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.offsetParent !== null);
+
+      if (focusables.length === 0) {
+        event.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!first || !last) return;
+
+      if (event.shiftKey) {
+        if (
+          document.activeElement === first ||
+          !dialogRef.current.contains(document.activeElement)
+        ) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (
+        document.activeElement === last ||
+        !dialogRef.current.contains(document.activeElement)
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('keydown', handleKeyDown);
+      const previousOverflow = previousOverflowRef.current;
+      if (previousOverflow !== null) {
+        document.body.style.overflow = previousOverflow;
+        previousOverflowRef.current = null;
+      }
+      previousFocusRef.current?.focus();
+    };
+  }, [ordenanza, handleClose]);
+
+  if (!ordenanza) return null;
+
+  const fechaTexto = formatFechaDisplay(ordenanza.fecha, ordenanza.anio);
+  const highlightTerms = matchedTerms.filter((t) => t.trim().length >= 3);
+  const referenciaExacta = `Ordenanza N° ${ordenanza.numero} (${fechaTexto}) — "${ordenanza.titulo}" [Ref: ${ordenanza.id}]`;
+
+  const handleCopyReference = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(referenciaExacta);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = referenciaExacta;
+        helper.setAttribute('readonly', 'true');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand('copy');
+        document.body.removeChild(helper);
+      }
+      setCopiado(true);
+      window.setTimeout(() => setCopiado(false), 3000);
+    } catch {
+      setCopiado(false);
+    }
+  };
+
+  return (
+    <motion.div
+      class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-4 sm:p-6"
+      initial={prefersReducedMotion ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={
+        prefersReducedMotion
+          ? { opacity: 1, pointerEvents: 'none' }
+          : { opacity: 0, pointerEvents: 'none' }
+      }
+      transition={{ duration: 0.16 }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          handleClose();
+        }
+      }}
+    >
+      <motion.div
+        ref={dialogRef}
+        {...(prefersReducedMotion ? {} : { layoutId: `ord-shell-${ordenanza.id}` })}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="visor-ordenanza-titulo"
+        aria-describedby="visor-ordenanza-descripcion"
+        tabIndex={-1}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={prefersReducedMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+        transition={{ duration: 0.2, ease: 'easeOut' }}
+        class="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] text-[#0F172A] shadow-[6px_6px_0px_#0F172A]"
+      >
+        <header class="flex shrink-0 items-start justify-between gap-4 border-b-[1.5px] border-[#0F172A] bg-white px-6 py-5">
+          <div class="min-w-0 space-y-2.5">
+            <div class="flex flex-wrap items-center gap-2.5 text-xs">
+              <span class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#0F172A] px-2.5 py-0.5 font-[family-name:var(--font-display)] font-bold tracking-wide text-white uppercase">
+                Ord. N° {ordenanza.numero}
+              </span>
+              <span class="font-[family-name:var(--font-mono)] font-semibold text-[#475569]">
+                {fechaTexto}
+              </span>
+              {ordenanza.disponible_digital ? (
+                <span class="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-2 py-0.5 font-semibold text-[#065F46]">
+                  <DocumentIcon class="h-3.5 w-3.5" />
+                  PDF Digital
+                </span>
+              ) : (
+                <span class="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] px-2 py-0.5 font-semibold text-[#B45309]">
+                  <BuildingIcon class="h-3.5 w-3.5" />
+                  Consulta presencial
+                </span>
+              )}
+            </div>
+
+            <h2
+              id="visor-ordenanza-titulo"
+              class="font-[family-name:var(--font-display)] text-xl leading-snug font-bold text-[#0F172A] sm:text-2xl"
+            >
+              {ordenanza.titulo}
+            </h2>
+          </div>
+
+          <motion.button
+            ref={closeBtnRef}
+            type="button"
+            onClick={handleClose}
+            whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+            aria-label="Cerrar visor de ordenanza"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-1.5 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#0F172A] hover:text-white"
+          >
+            <CloseIcon class="h-4 w-4" />
+            <span>Cerrar</span>
+            <kbd class="hidden rounded-[2px] border border-current px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-[11px] sm:inline">
+              Esc
+            </kbd>
+          </motion.button>
+        </header>
+
+        {ordenanza.disponible_digital && ordenanza.archivo_pdf ? (
+          <div
+            id="visor-ordenanza-descripcion"
+            class="flex flex-1 min-h-0 flex-col gap-4 px-6 py-5"
+          >
+            <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-4 py-3">
+              <p class="text-sm font-medium text-[#0F172A]">
+                Documento digitalizado disponible para descarga y lectura íntegra.
+              </p>
+              <div class="flex flex-wrap items-center gap-2">
+                <a
+                  href={ordenanza.archivo_pdf}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#065F46] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#044E3A]"
+                >
+                  <DownloadIcon class="h-4 w-4" />
+                  <span>Abrir / Descargar PDF</span>
+                </a>
+              </div>
+            </div>
+
+            <section
+              aria-label="Texto extraído por OCR"
+              class="flex flex-1 min-h-0 flex-col gap-2.5"
+            >
+              <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2">
+                <h3 class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase">
+                  Transcripción de lectura (OCR)
+                </h3>
+                {highlightTerms.length > 0 && (
+                  <span class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#065F46]">
+                    Resaltando: {highlightTerms.join(', ')}
+                  </span>
+                )}
+              </div>
+
+              {ordenanza.contenido_ocr ? (
+                <div
+                  tabIndex={0}
+                  aria-label="Contenido completo de la ordenanza"
+                  class="max-h-[65vh] overflow-y-auto overscroll-contain will-change-scroll rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-5 text-[1rem] leading-relaxed text-[#0F172A]"
+                >
+                  <HighlightText
+                    text={ordenanza.contenido_ocr}
+                    terms={highlightTerms}
+                  />
+                </div>
+              ) : (
+                <p class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-4 text-sm text-[#475569]">
+                  Este PDF es un documento escaneado sin capa de texto legible. Puede descargarlo o abrirlo directamente con los botones superiores.
+                </p>
+              )}
+            </section>
+          </div>
+        ) : (
+          <div
+            id="visor-ordenanza-descripcion"
+            class="flex-1 min-h-0 overflow-y-auto overscroll-contain will-change-scroll px-6 py-5"
+          >
+            <section
+              aria-label="Información de consulta presencial"
+              class="space-y-5 rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-5 sm:p-6"
+            >
+              <div class="space-y-1.5">
+                <p class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#B45309] uppercase">
+                  Archivo físico sin copia digital indexada
+                </p>
+                <h3 class="font-[family-name:var(--font-display)] text-xl font-bold text-[#0F172A]">
+                  {ordenanza.estado}
+                </h3>
+                <p class="text-sm leading-relaxed text-[#475569]">
+                  Esta norma se encuentra resguardada en el archivo documental físico municipal. Presente la referencia exacta a continuación para solicitar su vista o copia certificada.
+                </p>
+              </div>
+
+              <dl class="grid gap-4 border-y border-[#D97706]/40 py-4 text-sm sm:grid-cols-2">
+                <div>
+                  <dt class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#B45309] uppercase">
+                    Dependencia
+                  </dt>
+                  <dd class="mt-1 font-semibold text-[#0F172A]">
+                    Oficina de Coordinación Legislativa — Concejo Deliberante de Tartagal
+                  </dd>
+                </div>
+                <div>
+                  <dt class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#B45309] uppercase">
+                    Horario de atención
+                  </dt>
+                  <dd class="mt-1 font-[family-name:var(--font-mono)] font-semibold text-[#0F172A]">
+                    Lunes a viernes, 07:30 a 13:00 hs
+                  </dd>
+                </div>
+                <div>
+                  <dt class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#B45309] uppercase">
+                    Dirección presencial
+                  </dt>
+                  <dd class="mt-1 text-[#0F172A]">
+                    San Martín 354, Tartagal, Provincia de Salta (CP 4560)
+                  </dd>
+                </div>
+                <div>
+                  <dt class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#B45309] uppercase">
+                    Contacto institucional
+                  </dt>
+                  <dd class="mt-1 font-[family-name:var(--font-mono)] text-[#0F172A]">
+                    Mesa de Entradas · Tel. (03873) 421-333
+                  </dd>
+                </div>
+              </dl>
+
+              <div class="space-y-3">
+                <div class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-3 font-[family-name:var(--font-mono)] text-xs break-words text-[#0F172A]">
+                  {referenciaExacta}
+                </div>
+                <div class="flex flex-wrap items-center gap-3">
+                  <motion.button
+                    type="button"
+                    onClick={handleCopyReference}
+                    whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.97 }}
+                    class="inline-flex items-center gap-2 rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#065F46] hover:border-[#065F46]"
+                  >
+                    {copiado ? (
+                      <>
+                        <CheckIcon class="h-4 w-4" />
+                        <span>Referencia copiada</span>
+                      </>
+                    ) : (
+                      <>
+                        <CopyIcon class="h-4 w-4" />
+                        <span>Copiar referencia exacta</span>
+                      </>
+                    )}
+                  </motion.button>
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    class="text-sm font-semibold text-[#065F46]"
+                  >
+                    {copiado ? 'Lista para presentar en Mesa de Entradas.' : ''}
+                  </span>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+      </motion.div>
+    </motion.div>
+  );
+}
+
+
+===== src\layouts\Layout.astro =====
+
+---
+import { ClientRouter } from 'astro:transitions';
+import { FontSizeSelector } from '../components/FontSizeSelector';
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const {
+  title,
+  description = 'Archivo público de ordenanzas municipales del Concejo Deliberante de Tartagal, Provincia de Salta. Este sitio se desarrolló por iniciativa ciudadana y no es oficial. No representa a ninguna institución gubernamental. La información aquí contenida es de carácter público y se proporciona con fines informativos.',
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content={description} />
+    <title>{title}</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script is:inline>
+      try {
+        var t = localStorage.getItem('tartagal-theme') || 'frutiger';
+        document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'frutiger';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'frutiger';
+      }
+      try {
+        var s = localStorage.getItem('tartagal-font-scale');
+        var map = { normal: '100%', grande: '112.5%', extra: '125%' };
+        if (s && map[s]) {
+          document.documentElement.style.fontSize = map[s];
+          document.documentElement.dataset.fontScale = s;
+        }
+      } catch (e) {}
+    </script>
+    <ClientRouter />
+  </head>
+  <body class="bg-[#FAFAFA] text-[#0F172A] antialiased selection:bg-[#065F46] selection:text-white">
+    <a
+      href="#contenido-principal"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-[2px] focus:border-[1.5px] focus:border-[#0F172A] focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[#0F172A]"
+    >
+      Saltar al contenido principal
+    </a>
+
+    <div class="border-b-[1.5px] border-[#0F172A] bg-white">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        <p class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#0F172A] uppercase">
+          Ordenanzas Concejo Deliberante · Tartagal · Salta
+        </p>
+        <div class="flex items-center gap-2">
+          <FontSizeSelector client:load />
+          <button
+            id="theme-toggle"
+            type="button"
+            aria-label="Cambiar a modo oscuro"
+            aria-pressed="false"
+            title="Cambiar tema"
+            class="theme-toggle-btn inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 font-[family-name:var(--font-mono)] text-xs font-semibold transition-all"
+          >
+            <svg
+              class="theme-icon-moon h-3.5 w-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <svg
+              class="theme-icon-sun h-3.5 w-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <span class="theme-label-light">Modo claro</span>
+            <span class="theme-label-dark">Modo oscuro</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <header class="border-b-[1.5px] border-[#0F172A] bg-[#FAFAFA]">
+      <div class="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12 lg:items-center lg:gap-8">
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-center lg:col-span-8">
+          <img
+            src="/logo.png"
+            alt="Logo Concejo Deliberante de Tartagal"
+            class="h-14 w-auto object-contain border-[1.5px] border-[#0F172A] bg-white p-2 rounded-[2px]"
+          />
+
+          <div class="min-w-0 space-y-1.5">
+            <p class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-widest text-[#065F46] uppercase">
+              Digesto Normativo Municipal
+            </p>
+            <h1 class="font-[family-name:var(--font-display)] text-2xl leading-tight font-bold tracking-tight text-[#0F172A] sm:text-4xl">
+              Buscador de Ordenanzas Municipales
+            </h1>
+            <p class="max-w-2xl text-sm leading-relaxed text-[#475569]">
+              Consulta ciudadana del archivo legislativo de la ciudad de Tartagal por número, año, fecha de sanción y texto digitalizado.
+            </p>
+            <details class="group relative z-30 inline-block pt-0.5">
+              <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-[#D97706] bg-[#FFFBEB] px-2.5 py-1 font-[family-name:var(--font-mono)] text-[11px] font-semibold text-[#B45309] transition-opacity select-none hover:opacity-85 [&::-webkit-details-marker]:hidden">
+                <span aria-hidden="true">ⓘ</span>
+                <span>Iniciativa ciudadana · No oficial</span>
+              </summary>
+              <div
+                role="note"
+                class="mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[#D97706] bg-[#FFFBEB] p-3.5 text-xs leading-relaxed text-[#0F172A] shadow-lg backdrop-blur-md sm:absolute sm:top-full sm:left-0 sm:w-96"
+              >
+                Archivo público de ordenanzas municipales del Concejo Deliberante de Tartagal, Provincia de Salta. Este sitio se desarrolló por iniciativa ciudadana y no es oficial. No representa a ninguna institución gubernamental. La información aquí contenida es de carácter público y se proporciona con fines informativos.
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <aside
+          aria-label="Información de coordinación legislativa"
+          class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-4 lg:col-span-4"
+        >
+          <dl class="space-y-2 text-xs">
+            <div class="flex items-baseline justify-between gap-3 border-b border-[#E2E8F0] pb-2">
+              <dt class="font-[family-name:var(--font-mono)] font-semibold text-[#475569] uppercase">
+                Dependencia
+              </dt>
+              <dd class="text-right font-semibold text-[#0F172A]">
+                Coordinación Legislativa
+              </dd>
+            </div>
+            <div class="flex items-baseline justify-between gap-3 border-b border-[#E2E8F0] pb-2">
+              <dt class="font-[family-name:var(--font-mono)] font-semibold text-[#475569] uppercase">
+                Sede
+              </dt>
+              <dd class="text-right font-medium text-[#0F172A]">
+                San Martín 354, Tartagal
+              </dd>
+            </div>
+            <div class="flex items-baseline justify-between gap-3">
+              <dt class="font-[family-name:var(--font-mono)] font-semibold text-[#475569] uppercase">
+                Horario
+              </dt>
+              <dd class="text-right font-[family-name:var(--font-mono)] font-semibold text-[#0F172A]">
+                Lun–Vie 07:30–13:00
+              </dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </header>
+
+    <main id="contenido-principal" class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <slot />
+    </main>
+
+    <footer class="mt-12 border-t-[1.5px] border-[#0F172A] bg-white">
+      <div class="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-5 font-[family-name:var(--font-mono)] text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div class="flex flex-wrap items-center gap-1.5">
+            <span>Código abierto · Desarrollado por Luz Baron</span>
+            <span aria-hidden="true">·</span>
+            <a
+              href="https://github.com/luz-baron/buscador-ordenanzas-tartagal"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1.5 font-semibold text-[#065F46] underline decoration-current/30 underline-offset-4 transition-opacity hover:opacity-80"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" class="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
+                <path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+              </svg>
+              <span>Ver código en GitHub</span>
+            </a>
+        </div>
+      </div>
+    </footer>
+
+    <script is:inline>
+      (function () {
+        function getTheme() {
+          try {
+            return localStorage.getItem('tartagal-theme') === 'dark' ? 'dark' : 'frutiger';
+          } catch (e) {
+            return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'frutiger';
+          }
+        }
+
+        function applyTheme(theme) {
+          var valid = theme === 'dark' ? 'dark' : 'frutiger';
+          document.documentElement.dataset.theme = valid;
+          var btn = document.getElementById('theme-toggle');
+          if (btn) {
+            var isDark = valid === 'dark';
+            btn.setAttribute('aria-pressed', String(isDark));
+            btn.setAttribute(
+              'aria-label',
+              isDark ? 'Cambiar a modo claro Frutiger Aero' : 'Cambiar a modo oscuro Dark Aero',
+            );
+          }
+        }
+
+        function initThemeToggle() {
+          applyTheme(getTheme());
+          var btn = document.getElementById('theme-toggle');
+          if (!btn || btn.dataset.themeBound === '1') return;
+          btn.dataset.themeBound = '1';
+          btn.addEventListener('click', function () {
+            var next = document.documentElement.dataset.theme === 'dark' ? 'frutiger' : 'dark';
+            try {
+              localStorage.setItem('tartagal-theme', next);
+            } catch (e) {}
+            applyTheme(next);
+          });
+        }
+
+        initThemeToggle();
+        document.addEventListener('astro:after-swap', initThemeToggle);
+      })();
+    </script>
+  </body>
+</html>
+
+
+===== src\lib\searchEngine.ts =====
+
+import MiniSearch from 'minisearch';
+import {
+  sanitizeSearchInput,
+  type OrdenanzaCompleta,
+} from '../schemas/ordenanza';
+
+export type EstadoFiltro = 'todos' | 'digital' | 'presencial';
+
+export interface SearchFilters {
+  query: string;
+  anio: number | null;
+  fechaDesde: string;
+  fechaHasta: string;
+  estado: EstadoFiltro;
+}
+
+export interface SearchHit {
+  ordenanza: OrdenanzaCompleta;
+  score: number;
+  matchedTerms: string[];
+  snippet: string;
+}
+
+const STOPWORDS_ES = new Set([
+  'de', 'la', 'el', 'en', 'y', 'a', 'los', 'las', 'del', 'por', 'para', 'con', 'se', 'al', 'un', 'una',
+]);
+
+export function normalizeForMatch(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
+}
+
+function tokenizeNormalized(text: string): string[] {
+  return normalizeForMatch(text)
+    .split(/[^a-z0-9]+/i)
+    .filter((token) => token.length > 0);
+}
+
+function extractQueryTerms(query: string): string[] {
+  const tokens = tokenizeNormalized(query);
+  const meaningful = tokens.filter((t) => t.length >= 2 && !STOPWORDS_ES.has(t));
+  return Array.from(new Set(meaningful.length > 0 ? meaningful : tokens));
+}
+
+function buildSnippet(text: string, terms: string[], maxLen = 220): string {
+  if (!text) return '';
+  if (terms.length === 0) {
+    return text.length > maxLen ? `${text.slice(0, maxLen).trim()}…` : text;
+  }
+
+  const normalized = normalizeForMatch(text);
+  let bestIndex = -1;
+
+  for (const term of terms) {
+    const idx = normalized.indexOf(term);
+    if (idx !== -1 && (bestIndex === -1 || idx < bestIndex)) {
+      bestIndex = idx;
+    }
+  }
+
+  if (bestIndex === -1) {
+    return text.length > maxLen ? `${text.slice(0, maxLen).trim()}…` : text;
+  }
+
+  const start = Math.max(0, bestIndex - 70);
+  const end = Math.min(text.length, start + maxLen);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < text.length ? '…' : '';
+  return `${prefix}${text.slice(start, end).trim()}${suffix}`;
+}
+
+function matchesFilters(item: OrdenanzaCompleta, filters: SearchFilters): boolean {
+  if (filters.estado === 'digital' && !item.disponible_digital) {
+    return false;
+  }
+  if (filters.estado === 'presencial' && item.disponible_digital) {
+    return false;
+  }
+  if (filters.anio !== null && item.anio !== filters.anio) {
+    return false;
+  }
+
+  if (filters.fechaDesde || filters.fechaHasta) {
+    const isoDate = item.fecha && /^\d{4}-\d{2}-\d{2}/.test(item.fecha)
+      ? item.fecha.slice(0, 10)
+      : item.anio
+        ? `${item.anio}-01-01`
+        : null;
+
+    if (!isoDate) return false;
+    if (filters.fechaDesde && isoDate < filters.fechaDesde) return false;
+    if (filters.fechaHasta && isoDate > filters.fechaHasta) return false;
+  }
+
+  return true;
+}
+
+export class OrdenanzasSearchEngine {
+  private readonly miniSearch: MiniSearch<OrdenanzaCompleta>;
+  private readonly byId: Map<string, OrdenanzaCompleta>;
+  private readonly orderedAll: OrdenanzaCompleta[];
+
+  constructor(ordenanzas: OrdenanzaCompleta[]) {
+    this.byId = new Map(ordenanzas.map((item) => [item.id, item]));
+    this.orderedAll = [...ordenanzas].sort((a, b) => {
+      const yearDiff = (b.anio ?? 0) - (a.anio ?? 0);
+      if (yearDiff !== 0) return yearDiff;
+      const numA = Number.parseInt(a.numero, 10) || 0;
+      const numB = Number.parseInt(b.numero, 10) || 0;
+      return numB - numA;
+    });
+
+    this.miniSearch = new MiniSearch<OrdenanzaCompleta>({
+      fields: ['numero', 'titulo', 'contenido_ocr'],
+      storeFields: ['id'],
+      tokenize: tokenizeNormalized,
+      processTerm: (term) => normalizeForMatch(term),
+      searchOptions: {
+        boost: { numero: 4, titulo: 2, contenido_ocr: 1 },
+        fuzzy: 0.2,
+        prefix: true,
+        combineWith: 'AND',
+      },
+    });
+
+    this.miniSearch.addAll(ordenanzas);
+  }
+
+  getAvailableYears(): number[] {
+    const years = new Set<number>();
+    for (const item of this.orderedAll) {
+      if (item.anio !== null) {
+        years.add(item.anio);
+      }
+    }
+    return Array.from(years).sort((a, b) => b - a);
+  }
+
+  getStats(): { total: number; digitales: number; presenciales: number } {
+    let digitales = 0;
+    for (const item of this.orderedAll) {
+      if (item.disponible_digital) digitales += 1;
+    }
+    return {
+      total: this.orderedAll.length,
+      digitales,
+      presenciales: this.orderedAll.length - digitales,
+    };
+  }
+
+  getDynamicSuggestions(limit = 5): string[] {
+    const defaults = [
+      'emergencia hídrica',
+      'presupuesto',
+      'tránsito',
+      'donación',
+      'habilitación',
+    ];
+    if (this.orderedAll.length === 0) {
+      return defaults.slice(0, limit);
+    }
+
+    const freq = new Map<string, { display: string; count: number }>();
+    for (const item of this.orderedAll) {
+      const words = item.titulo.split(/\s+/);
+      for (const rawWord of words) {
+        const cleaned = rawWord.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+        const norm = normalizeForMatch(cleaned);
+        if (
+          norm.length < 5 ||
+          STOPWORDS_ES.has(norm) ||
+          norm === 'ordenanza' ||
+          norm === 'municipal' ||
+          norm === 'tartagal' ||
+          norm === 'ciudad' ||
+          norm === 'articulo'
+        ) {
+          continue;
+        }
+        const entry = freq.get(norm);
+        if (entry) {
+          entry.count += 1;
+        } else {
+          freq.set(norm, { display: cleaned.toLowerCase(), count: 1 });
+        }
+      }
+    }
+
+    const topTerms = Array.from(freq.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, limit)
+      .map((entry) => entry.display);
+
+    return topTerms.length > 0 ? topTerms : defaults.slice(0, limit);
+  }
+
+  suggest(query: string, limit = 5): string[] {
+    const cleanQuery = sanitizeSearchInput(query);
+    if (cleanQuery.length < 2) return [];
+
+    const suggestions = this.miniSearch.autoSuggest(cleanQuery, {
+      fuzzy: 0.2,
+      prefix: true,
+    });
+
+    return suggestions
+      .slice(0, limit)
+      .map((item) => sanitizeSearchInput(item.suggestion))
+      .filter((s) => s.length > 0 && normalizeForMatch(s) !== normalizeForMatch(cleanQuery));
+  }
+
+  search(filters: SearchFilters): SearchHit[] {
+    const cleanQuery = sanitizeSearchInput(filters.query);
+    const queryTerms = extractQueryTerms(cleanQuery);
+
+    if (!cleanQuery) {
+      return this.orderedAll
+        .filter((item) => matchesFilters(item, filters))
+        .map((ordenanza) => ({
+          ordenanza,
+          score: 0,
+          matchedTerms: [],
+          snippet: buildSnippet(ordenanza.contenido_ocr, []),
+        }));
+    }
+
+    const rawResults = this.miniSearch.search(cleanQuery, {
+      boost: { numero: 4, titulo: 2, contenido_ocr: 1 },
+      fuzzy: 0.2,
+      prefix: true,
+      combineWith: 'AND',
+    });
+
+    const effectiveResults =
+      rawResults.length > 0
+        ? rawResults
+        : this.miniSearch.search(cleanQuery, {
+            boost: { numero: 4, titulo: 2, contenido_ocr: 1 },
+            fuzzy: 0.2,
+            prefix: true,
+            combineWith: 'OR',
+          });
+
+    const hits: SearchHit[] = [];
+
+    for (const res of effectiveResults) {
+      const ordenanza = this.byId.get(String(res.id));
+      if (!ordenanza || !matchesFilters(ordenanza, filters)) {
+        continue;
+      }
+
+      const terms = Array.from(
+        new Set([...queryTerms, ...res.terms.map((t) => normalizeForMatch(t))]),
+      );
+
+      hits.push({
+        ordenanza,
+        score: res.score,
+        matchedTerms: terms,
+        snippet: buildSnippet(ordenanza.contenido_ocr, terms),
+      });
+    }
+
+    return hits;
+  }
+}
+
+
+===== src\pages\index.astro =====
+
+---
+import { BuscadorOrdenanzas } from '../components/BuscadorOrdenanzas';
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Buscador de Ordenanzas Municipales del Concejo Deliberante de Tartagal">
+  <BuscadorOrdenanzas client:only="preact">
+    <div
+      slot="fallback"
+      class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-6 font-[family-name:var(--font-mono)] text-sm text-[#475569]"
+    >
+      Cargando índice municipal de ordenanzas…
+    </div>
+  </BuscadorOrdenanzas>
+  <noscript>
+    <p class="mt-4 rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-4 text-sm font-medium text-[#B45309]">
+      Active JavaScript para utilizar el buscador interactivo de ordenanzas municipales.
+    </p>
+  </noscript>
+</Layout>
+
+
+===== src\pages\data\indice_maestro.json.ts =====
+
+import type { APIRoute } from 'astro';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
+export const GET: APIRoute = async () => {
+  const filePath = resolve(process.cwd(), 'src/data/indice_maestro.json');
+  let body = '[]';
+  try {
+    body = await readFile(filePath, 'utf-8');
+  } catch {
+    body = '[]';
+  }
+  return new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+  });
+};
+
+
+===== src\pages\data\textos_ocr.json.ts =====
+
+import type { APIRoute } from 'astro';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
+export const GET: APIRoute = async () => {
+  const filePath = resolve(process.cwd(), 'src/data/textos_ocr.json');
+  let body = '{}';
+  try {
+    body = await readFile(filePath, 'utf-8');
+  } catch {
+    body = '{}';
+  }
+  return new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+  });
+};
+
+
+===== src\schemas\ordenanza.ts =====
+
+import DOMPurify from 'dompurify';
+import { z } from 'zod';
+
+export const ESTADO_PRESENCIAL_TEXTO =
+  'Disponible para consulta presencial en la Oficina de Coordinación Legislativa';
+
+export const OrdenanzaIndexItemSchema = z.object({
+  id: z.union([z.string().min(1), z.number().transform(String)]),
+  numero: z.union([z.string(), z.number().transform(String)]).catch('S/N'),
+  anio: z.number().int().min(1900).max(2100).nullable().catch(null),
+  fecha: z.string().nullable().catch(null),
+  titulo: z.string().catch('Sin título registrado'),
+  disponible_digital: z.boolean().catch(false),
+  estado: z.string().catch(ESTADO_PRESENCIAL_TEXTO),
+  archivo_pdf: z.string().nullable().catch(null),
+});
+
+export type OrdenanzaIndexItem = z.infer<typeof OrdenanzaIndexItemSchema>;
+
+export interface OrdenanzaCompleta extends OrdenanzaIndexItem {
+  contenido_ocr: string;
+}
+
+export interface DatasetParseResult {
+  ordenanzas: OrdenanzaCompleta[];
+  erroresValidacion: number;
+}
+
+export function sanitizePlainText(input: unknown): string {
+  if (typeof input !== 'string') {
+    if (typeof input === 'number' || typeof input === 'boolean') {
+      return String(input);
+    }
+    return '';
+  }
+
+  const trimmed = input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  if (!trimmed) return '';
+
+  if (typeof window !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
+    return DOMPurify.sanitize(trimmed, {
+      ALLOWED_TAGS: [],
+      ALLOWED_ATTR: [],
+    });
+  }
+
+  return trimmed.replace(/<[^>]*>/g, '');
+}
+
+export function sanitizeSafePdfPath(rawPath: string | null): string | null {
+  if (!rawPath) return null;
+  const cleaned = sanitizePlainText(rawPath).replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('..') || /^[a-z]+:/i.test(cleaned)) {
+    return null;
+  }
+  if (!cleaned.toLowerCase().endsWith('.pdf')) {
+    return null;
+  }
+  return `/${cleaned}`;
+}
+
+export function sanitizeSearchInput(query: string): string {
+  return sanitizePlainText(query).slice(0, 200);
+}
+
+const TextosOcrRecordSchema = z.record(z.string(), z.unknown());
+
+export function parseDataset(rawIndice: unknown, rawOcr: unknown): DatasetParseResult {
+  const ocrMap = new Map<string, string>();
+  const ocrParsed = TextosOcrRecordSchema.safeParse(rawOcr);
+
+  if (ocrParsed.success) {
+    for (const [key, val] of Object.entries(ocrParsed.data)) {
+      const safeKey = sanitizePlainText(key);
+      if (safeKey && typeof val === 'string') {
+        ocrMap.set(safeKey, sanitizePlainText(val));
+      }
+    }
+  }
+
+  if (!Array.isArray(rawIndice)) {
+    return { ordenanzas: [], erroresValidacion: rawIndice == null ? 0 : 1 };
+  }
+
+  const ordenanzas: OrdenanzaCompleta[] = [];
+  let erroresValidacion = 0;
+
+  for (const rawItem of rawIndice) {
+    const parsed = OrdenanzaIndexItemSchema.safeParse(rawItem);
+    if (!parsed.success) {
+      erroresValidacion += 1;
+      continue;
+    }
+
+    const item = parsed.data;
+    const safeId = sanitizePlainText(item.id);
+    if (!safeId) {
+      erroresValidacion += 1;
+      continue;
+    }
+
+    const safePdf = item.disponible_digital ? sanitizeSafePdfPath(item.archivo_pdf) : null;
+    const disponibleDigital = Boolean(item.disponible_digital && safePdf);
+
+    ordenanzas.push({
+      id: safeId,
+      numero: sanitizePlainText(item.numero) || 'S/N',
+      anio: item.anio,
+      fecha: item.fecha ? sanitizePlainText(item.fecha) : null,
+      titulo: sanitizePlainText(item.titulo) || 'Sin título registrado',
+      disponible_digital: disponibleDigital,
+      estado: disponibleDigital
+        ? sanitizePlainText(item.estado) || 'Disponible digitalmente'
+        : ESTADO_PRESENCIAL_TEXTO,
+      archivo_pdf: safePdf,
+      contenido_ocr: ocrMap.get(safeId) ?? '',
+    });
+  }
+
+  return { ordenanzas, erroresValidacion };
+}
+
+
+===== src\styles\global.css =====
+
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Instrument Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-paper: #FAFAFA;
+  --color-paper-alt: #F1F5F9;
+  --color-surface: #FFFFFF;
+  --color-ink: #0F172A;
+  --color-ink-muted: #475569;
+  --color-emerald: #065F46;
+  --color-emerald-hover: #044E3A;
+  --color-amber-bg: #FFFBEB;
+  --color-amber-border: #D97706;
+  --color-amber-text: #B45309;
+  --color-rule: #CBD5E1;
+}
+
+:root,
+[data-theme="frutiger"] {
+  color-scheme: light;
+  --aero-bg: #eef7f4;
+  --aero-bg-image:
+    radial-gradient(ellipse 70% 55% at 12% 0%, rgba(16, 185, 129, 0.22), transparent 62%),
+    radial-gradient(ellipse 65% 50% at 92% 8%, rgba(56, 189, 248, 0.24), transparent 60%),
+    radial-gradient(ellipse 60% 50% at 50% 100%, rgba(52, 211, 153, 0.14), transparent 65%),
+    linear-gradient(180deg, #f3faf8 0%, #eaf4f2 52%, #f1f7f9 100%);
+  --aero-glass: rgba(255, 255, 255, 0.68);
+  --aero-glass-strong: rgba(255, 255, 255, 0.82);
+  --aero-glass-muted: rgba(241, 249, 246, 0.66);
+  --aero-border: rgba(6, 95, 70, 0.22);
+  --aero-border-subtle: rgba(15, 23, 42, 0.12);
+  --aero-specular: rgba(255, 255, 255, 0.92);
+  --aero-shadow: 0 10px 28px -12px rgba(6, 78, 59, 0.18), 0 1px 2px rgba(15, 23, 42, 0.06), inset 0 1px 0 var(--aero-specular);
+  --aero-shadow-hover: 0 16px 34px -14px rgba(6, 95, 70, 0.26), 0 2px 6px rgba(14, 165, 233, 0.12), inset 0 1px 0 #ffffff;
+  --aero-ink: #0f172a;
+  --aero-ink-muted: #475569;
+  --aero-accent: #065f46;
+  --aero-accent-hover: #044e3a;
+  --aero-accent-bg: rgba(236, 253, 245, 0.82);
+  --aero-accent-border: rgba(6, 95, 70, 0.36);
+  --aero-amber-bg: rgba(255, 251, 235, 0.86);
+  --aero-amber-border: rgba(217, 119, 6, 0.45);
+  --aero-amber-text: #b45309;
+  --aero-btn-bg: linear-gradient(180deg, #0d8261 0%, #065f46 54%, #054d39 100%);
+  --aero-btn-bg-hover: linear-gradient(180deg, #10946f 0%, #06694d 54%, #044e3a 100%);
+  --aero-btn-shadow: 0 6px 16px -6px rgba(6, 95, 70, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  --aero-dark-surface: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  --aero-input-bg: rgba(255, 255, 255, 0.82);
+  --aero-highlight-bg: #fef08a;
+  --aero-highlight-ink: #0f172a;
+  --aero-blur: blur(14px) saturate(150%);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --aero-bg: #060f0b;
+  --aero-bg-image:
+    radial-gradient(ellipse 68% 52% at 14% 0%, rgba(52, 211, 153, 0.16), transparent 62%),
+    radial-gradient(ellipse 60% 48% at 88% 10%, rgba(14, 165, 233, 0.12), transparent 60%),
+    radial-gradient(ellipse 58% 48% at 50% 100%, rgba(16, 185, 129, 0.1), transparent 65%),
+    linear-gradient(180deg, #060f0b 0%, #07140f 55%, #050c09 100%);
+  --aero-glass: rgba(11, 27, 20, 0.68);
+  --aero-glass-strong: rgba(13, 33, 25, 0.8);
+  --aero-glass-muted: rgba(9, 23, 17, 0.72);
+  --aero-border: rgba(52, 211, 153, 0.24);
+  --aero-border-subtle: rgba(167, 243, 208, 0.12);
+  --aero-specular: rgba(209, 250, 229, 0.14);
+  --aero-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.62), inset 0 1px 0 var(--aero-specular);
+  --aero-shadow-hover: 0 18px 36px -14px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(52, 211, 153, 0.24), inset 0 1px 0 rgba(209, 250, 229, 0.22);
+  --aero-ink: #ecfdf5;
+  --aero-ink-muted: #9ebcb0;
+  --aero-accent: #34d399;
+  --aero-accent-hover: #6ee7b7;
+  --aero-accent-bg: rgba(16, 185, 129, 0.16);
+  --aero-accent-border: rgba(52, 211, 153, 0.42);
+  --aero-amber-bg: rgba(245, 158, 11, 0.14);
+  --aero-amber-border: rgba(251, 191, 36, 0.38);
+  --aero-amber-text: #fcd34d;
+  --aero-btn-bg: linear-gradient(180deg, #10b981 0%, #059669 56%, #047857 100%);
+  --aero-btn-bg-hover: linear-gradient(180deg, #34d399 0%, #10b981 56%, #059669 100%);
+  --aero-btn-shadow: 0 6px 18px -6px rgba(16, 185, 129, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --aero-dark-surface: linear-gradient(180deg, #0d9468 0%, #065f46 100%);
+  --aero-input-bg: rgba(6, 17, 13, 0.76);
+  --aero-highlight-bg: rgba(253, 224, 71, 0.28);
+  --aero-highlight-ink: #fef9c3;
+  --aero-blur: blur(16px) saturate(140%);
+}
+
+@layer base {
+  html {
+    background-color: var(--aero-bg);
+    color: var(--aero-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: var(--aero-bg);
+    background-image: var(--aero-bg-image);
+    background-attachment: fixed;
+    color: var(--aero-ink);
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--aero-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Chrome / Structural Glass */
+body > div:first-of-type {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background-color: var(--aero-glass-strong);
+  border-color: var(--aero-border);
+  backdrop-filter: var(--aero-blur);
+  -webkit-backdrop-filter: var(--aero-blur);
+  box-shadow: 0 4px 20px -10px rgba(0, 0, 0, 0.16), inset 0 1px 0 var(--aero-specular);
+}
+
+header {
+  background-color: var(--aero-glass);
+  border-color: var(--aero-border);
+  backdrop-filter: var(--aero-blur);
+  -webkit-backdrop-filter: var(--aero-blur);
+  box-shadow: 0 10px 30px -18px rgba(6, 78, 59, 0.2), inset 0 1px 0 var(--aero-specular);
+}
+
+footer {
+  background-color: var(--aero-glass-strong);
+  border-color: var(--aero-border);
+  backdrop-filter: var(--aero-blur);
+  -webkit-backdrop-filter: var(--aero-blur);
+  box-shadow: inset 0 1px 0 var(--aero-specular);
+}
+
+header img {
+  border-color: var(--aero-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: var(--aero-shadow);
+}
+
+/* Glass Cards & Containers */
+.rounded-\[2px\].border-\[1\.5px\].border-\[\#0F172A\] {
+  border-radius: 12px;
+  border-width: 1px;
+  border-color: var(--aero-border);
+  background-color: var(--aero-glass);
+  backdrop-filter: var(--aero-blur);
+  -webkit-backdrop-filter: var(--aero-blur);
+  box-shadow: var(--aero-shadow);
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, translate 180ms ease;
+}
+
+ol > li {
+  border-radius: 12px;
+  border-color: var(--aero-border);
+  background-color: var(--aero-glass);
+  backdrop-filter: var(--aero-blur);
+  -webkit-backdrop-filter: var(--aero-blur);
+  box-shadow: var(--aero-shadow);
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, translate 180ms ease;
+}
+
+ol > li:hover {
+  background-color: var(--aero-glass-strong);
+  border-color: var(--aero-accent-border);
+  box-shadow: var(--aero-shadow-hover);
+  translate: 0 -2px;
+}
+
+/* Inputs & Selects */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  border-radius: 10px;
+  border-color: var(--aero-border);
+  background-color: var(--aero-input-bg);
+  color: var(--aero-ink);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 -1px 0 var(--aero-specular);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+input:not([type="checkbox"]):not([type="radio"])::placeholder,
+textarea::placeholder {
+  color: var(--aero-ink-muted);
+  opacity: 0.8;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--aero-accent);
+  box-shadow: 0 0 0 3px var(--aero-accent-bg), inset 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+/* Theme overrides for existing Tailwind utilities */
+.bg-white {
+  background-color: var(--aero-glass-strong);
+}
+
+.bg-\[\#FAFAFA\] {
+  background-color: var(--aero-glass-muted);
+}
+
+.bg-\[\#ECFDF5\] {
+  background-color: var(--aero-accent-bg);
+}
+
+.bg-\[\#FFFBEB\] {
+  background-color: var(--aero-amber-bg);
+}
+
+.text-\[\#0F172A\] {
+  color: var(--aero-ink);
+}
+
+.text-\[\#475569\] {
+  color: var(--aero-ink-muted);
+}
+
+.text-\[\#065F46\] {
+  color: var(--aero-accent);
+}
+
+.text-\[\#B45309\] {
+  color: var(--aero-amber-text);
+}
+
+.border-\[\#0F172A\] {
+  border-color: var(--aero-border);
+}
+
+.border-\[\#CBD5E1\],
+.border-\[\#E2E8F0\] {
+  border-color: var(--aero-border-subtle);
+}
+
+.border-\[\#065F46\] {
+  border-color: var(--aero-accent-border);
+}
+
+.border-\[\#D97706\] {
+  border-color: var(--aero-amber-border);
+}
+
+/* Glossy Primary / Active Buttons */
+.bg-\[\#065F46\] {
+  background-image: var(--aero-btn-bg);
+  background-color: var(--aero-accent);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  box-shadow: var(--aero-btn-shadow);
+  transition: box-shadow 180ms ease, filter 180ms ease, translate 180ms ease;
+}
+
+button.bg-\[\#065F46\]:hover,
+a.bg-\[\#065F46\]:hover,
+.hover\:bg-\[\#044E3A\]:hover {
+  background-image: var(--aero-btn-bg-hover);
+  box-shadow: 0 8px 20px -6px rgba(6, 95, 70, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  translate: 0 -1px;
+}
+
+.bg-\[\#0F172A\] {
+  background-image: var(--aero-dark-surface);
+  color: #ffffff;
+  border-color: var(--aero-accent-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+button.hover\:bg-\[\#0F172A\]:hover,
+a.hover\:bg-\[\#0F172A\]:hover {
+  background-image: var(--aero-dark-surface);
+  color: #ffffff;
+}
+
+button.hover\:bg-\[\#065F46\]:hover,
+a.hover\:bg-\[\#065F46\]:hover {
+  background-image: var(--aero-btn-bg);
+  color: #ffffff;
+}
+
+.hover\:bg-\[\#E2E8F0\]:hover {
+  background-color: var(--aero-accent-bg);
+}
+
+.hover\:border-\[\#065F46\]:hover {
+  border-color: var(--aero-accent-border);
+}
+
+/* Ensure crisp white text inside glossy buttons stays white */
+.bg-\[\#065F46\].text-white,
+.bg-\[\#0F172A\].text-white,
+.hover\:text-white:hover {
+  color: #ffffff;
+}
+
+/* Theme toggle button */
+.theme-toggle-btn {
+  cursor: pointer;
+  border: 1px solid var(--aero-border);
+  background-color: var(--aero-glass-strong);
+  color: var(--aero-ink);
+  box-shadow: inset 0 1px 0 var(--aero-specular), 0 2px 8px -4px rgba(0, 0, 0, 0.2);
+}
+
+.theme-toggle-btn:hover {
+  border-color: var(--aero-accent-border);
+  background-color: var(--aero-accent-bg);
+  color: var(--aero-accent);
+  translate: 0 -1px;
+}
+
+[data-theme="frutiger"] .theme-icon-sun,
+[data-theme="frutiger"] .theme-label-dark,
+:root:not([data-theme="dark"]) .theme-icon-sun,
+:root:not([data-theme="dark"]) .theme-label-dark {
+  display: none;
+}
+
+[data-theme="dark"] .theme-icon-moon,
+[data-theme="dark"] .theme-label-light {
+  display: none;
+}
+
+.ocr-highlight {
+  background-color: var(--aero-highlight-bg);
+  color: var(--aero-highlight-ink);
+  padding: 0 0.15rem;
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

@@ -1,0 +1,17 @@
+@"
+.antigravity/
+.antigravityignore
+node_modules/
+dist/
+.astro/
+.wrangler/
+.env
+.env.*
+.dev.vars
+*.pem
+*.key
+"@ | Out-File -FilePath .gitignore -Encoding utf8
+__pycache__/
+*.pyc
+pdf/
+public/pdfs/

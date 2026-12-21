@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "buscador-ordenanzas-tartagal",
+  "compatibility_date": "2026-11-26",
+  "pages_build_output_dir": "./dist",
+  "r2_buckets": [
+    {
+      "binding": "ORDENANZAS_PDFS",
+      "bucket_name": "buscador-ordenanzas-pdfs"
+    }
+  ]
+}
