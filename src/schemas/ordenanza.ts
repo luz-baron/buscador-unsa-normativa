@@ -1,23 +1,30 @@
 import DOMPurify from 'dompurify';
 import { z } from 'zod';
 
-export const ESTADO_PRESENCIAL_TEXTO =
-  'Disponible para consulta presencial en la Oficina de Coordinación Legislativa';
-
-export const OrdenanzaIndexItemSchema = z.object({
-  id: z.union([z.string().min(1), z.number().transform(String)]),
-  numero: z.union([z.string(), z.number().transform(String)]).catch('S/N'),
+export const NormativaItemSchema = z.object({
+  id: z.string().optional(),
+  organismo: z.string().catch('OTRO'),
+  tipo: z.string().catch('Otro'),
   anio: z.number().int().min(1900).max(2100).nullable().catch(null),
   fecha: z.string().nullable().catch(null),
-  titulo: z.string().catch('Sin título registrado'),
-  disponible_digital: z.boolean().catch(false),
-  estado: z.string().catch(ESTADO_PRESENCIAL_TEXTO),
-  archivo_pdf: z.string().nullable().catch(null),
+  numero: z.union([z.string(), z.number().transform(String)]).catch('S/N'),
+  titulo: z.string().catch('Sin descripción disponible'),
+  pdfUrl: z.string().nullable().catch(null),
 });
 
-export type OrdenanzaIndexItem = z.infer<typeof OrdenanzaIndexItemSchema>;
+export type OrdenanzaIndexItem = z.infer<typeof NormativaItemSchema>;
 
-export interface OrdenanzaCompleta extends OrdenanzaIndexItem {
+export interface OrdenanzaCompleta {
+  id: string;
+  organismo: string;
+  tipo: string;
+  numero: string;
+  anio: number | null;
+  fecha: string | null;
+  titulo: string;
+  disponible_digital: boolean;
+  estado: string;
+  archivo_pdf: string | null;
   contenido_ocr: string;
 }
 
@@ -34,7 +41,9 @@ export function sanitizePlainText(input: unknown): string {
     return '';
   }
 
-  const trimmed = input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  const trimmed = input
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
   if (!trimmed) return '';
 
   if (typeof window !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
@@ -47,75 +56,67 @@ export function sanitizePlainText(input: unknown): string {
   return trimmed.replace(/<[^>]*>/g, '');
 }
 
-export function sanitizeSafePdfPath(rawPath: string | null): string | null {
-  if (!rawPath) return null;
-  const cleaned = sanitizePlainText(rawPath).replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!cleaned || cleaned.includes('..') || /^[a-z]+:/i.test(cleaned)) {
+export function sanitizeSafePdfUrl(rawUrl: string | null): string | null {
+  if (!rawUrl) return null;
+  const cleaned = sanitizePlainText(rawUrl);
+  if (!cleaned) return null;
+
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    if (!parsed.pathname.toLowerCase().endsWith('.pdf')) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
     return null;
   }
-  if (!cleaned.toLowerCase().endsWith('.pdf')) {
-    return null;
-  }
-  return `/${cleaned}`;
 }
 
 export function sanitizeSearchInput(query: string): string {
   return sanitizePlainText(query).slice(0, 200);
 }
 
-const TextosOcrRecordSchema = z.record(z.string(), z.unknown());
-
-export function parseDataset(rawIndice: unknown, rawOcr: unknown): DatasetParseResult {
-  const ocrMap = new Map<string, string>();
-  const ocrParsed = TextosOcrRecordSchema.safeParse(rawOcr);
-
-  if (ocrParsed.success) {
-    for (const [key, val] of Object.entries(ocrParsed.data)) {
-      const safeKey = sanitizePlainText(key);
-      if (safeKey && typeof val === 'string') {
-        ocrMap.set(safeKey, sanitizePlainText(val));
-      }
-    }
-  }
-
-  if (!Array.isArray(rawIndice)) {
-    return { ordenanzas: [], erroresValidacion: rawIndice == null ? 0 : 1 };
+export function parseDataset(rawNormativa: unknown): DatasetParseResult {
+  if (!Array.isArray(rawNormativa)) {
+    return { ordenanzas: [], erroresValidacion: rawNormativa == null ? 0 : 1 };
   }
 
   const ordenanzas: OrdenanzaCompleta[] = [];
   let erroresValidacion = 0;
 
-  for (const rawItem of rawIndice) {
-    const parsed = OrdenanzaIndexItemSchema.safeParse(rawItem);
+  rawNormativa.forEach((rawItem, idx) => {
+    const parsed = NormativaItemSchema.safeParse(rawItem);
     if (!parsed.success) {
       erroresValidacion += 1;
-      continue;
+      return;
     }
 
     const item = parsed.data;
-    const safeId = sanitizePlainText(item.id);
-    if (!safeId) {
-      erroresValidacion += 1;
-      continue;
-    }
-
-    const safePdf = item.disponible_digital ? sanitizeSafePdfPath(item.archivo_pdf) : null;
-    const disponibleDigital = Boolean(item.disponible_digital && safePdf);
+    const organismo = sanitizePlainText(item.organismo).toUpperCase() || 'OTRO';
+    const tipo = sanitizePlainText(item.tipo) || 'Otro';
+    const numero = sanitizePlainText(item.numero) || 'S/N';
+    const safePdf = sanitizeSafePdfUrl(item.pdfUrl);
+    const safeId =
+      sanitizePlainText(item.id) ||
+      `${organismo}-${tipo}-${item.anio ?? 'SF'}-${numero}-${idx}`.replace(/\s+/g, '-');
 
     ordenanzas.push({
       id: safeId,
-      numero: sanitizePlainText(item.numero) || 'S/N',
+      organismo,
+      tipo,
+      numero,
       anio: item.anio,
       fecha: item.fecha ? sanitizePlainText(item.fecha) : null,
-      titulo: sanitizePlainText(item.titulo) || 'Sin título registrado',
-      disponible_digital: disponibleDigital,
-      estado: disponibleDigital
-        ? sanitizePlainText(item.estado) || 'Disponible digitalmente'
-        : ESTADO_PRESENCIAL_TEXTO,
+      titulo: sanitizePlainText(item.titulo) || 'Sin descripción disponible',
+      disponible_digital: Boolean(safePdf),
+      estado: safePdf ? 'Disponible digitalmente' : 'Sin enlace PDF',
       archivo_pdf: safePdf,
-      contenido_ocr: ocrMap.get(safeId) ?? '',
+      contenido_ocr: `${organismo} ${tipo} ${numero} ${sanitizePlainText(item.titulo)}`,
     });
-  }
+  });
 
   return { ordenanzas, erroresValidacion };
 }
