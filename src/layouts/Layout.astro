@@ -10,7 +10,7 @@ interface Props {
 
 const {
   title,
-  description = 'Archivo público de ordenanzas municipales del Concejo Deliberante de Tartagal, Provincia de Salta. Este sitio se desarrolló por iniciativa ciudadana y no es oficial. No representa a ninguna institución gubernamental. La información aquí contenida es de carácter público y se proporciona con fines informativos.',
+  description = 'Archivo público de normativa del Boletín Oficial de la Universidad Nacional de Salta (UNSa). Este sitio se desarrolló por iniciativa estudiantil/ciudadana y no es oficial. No representa a la institución universitaria. La información aquí contenida es de carácter público y se proporciona con fines informativos.',
 } = Astro.props;
 ---
 
@@ -30,13 +30,13 @@ const {
     />
     <script is:inline>
       try {
-        var t = localStorage.getItem('tartagal-theme') || 'frutiger';
+        var t = localStorage.getItem('unsa-theme') || 'frutiger';
         document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'frutiger';
       } catch (e) {
         document.documentElement.dataset.theme = 'frutiger';
       }
       try {
-        var s = localStorage.getItem('tartagal-font-scale');
+        var s = localStorage.getItem('unsa-font-scale');
         var map = { normal: '100%', grande: '112.5%', extra: '125%' };
         if (s && map[s]) {
           document.documentElement.style.fontSize = map[s];
@@ -57,7 +57,7 @@ const {
     <div class="border-b-[1.5px] border-[#0F172A] bg-white">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
         <p class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#0F172A] uppercase">
-          Ordenanzas Concejo Deliberante · Tartagal · Salta
+          Normativa · Universidad Nacional de Salta · Boletín Oficial
         </p>
         <div class="flex items-center gap-2">
           <FontSizeSelector client:load />
@@ -106,62 +106,69 @@ const {
         <div class="flex flex-col gap-4 sm:flex-row sm:items-center lg:col-span-8">
           <img
             src="/logo.png"
-            alt="Logo Concejo Deliberante de Tartagal"
+            alt="Logo Universidad Nacional de Salta"
             class="h-14 w-auto object-contain border-[1.5px] border-[#0F172A] bg-white p-2 rounded-[2px]"
           />
 
           <div class="min-w-0 space-y-1.5">
             <p class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-widest text-[#065F46] uppercase">
-              Digesto Normativo Municipal
+              Archivo Universitario Digital
             </p>
             <h1 class="font-[family-name:var(--font-display)] text-2xl leading-tight font-bold tracking-tight text-[#0F172A] sm:text-4xl">
-              Buscador de Ordenanzas Municipales
+              Buscador de Normativa UNSa
             </h1>
             <p class="max-w-2xl text-sm leading-relaxed text-[#475569]">
-              Consulta ciudadana del archivo legislativo de la ciudad de Tartagal por número, año, fecha de sanción y texto digitalizado.
+              Consulta rápida de resoluciones, actas y órdenes del día del Boletín Oficial de la Universidad Nacional de Salta por número, organismo, tipo, año y palabras clave.
             </p>
             <details class="group relative z-30 inline-block pt-0.5">
               <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-[#D97706] bg-[#FFFBEB] px-2.5 py-1 font-[family-name:var(--font-mono)] text-[11px] font-semibold text-[#B45309] transition-opacity select-none hover:opacity-85 [&::-webkit-details-marker]:hidden">
                 <span aria-hidden="true">ⓘ</span>
-                <span>Iniciativa ciudadana · No oficial</span>
+                <span>Iniciativa independiente · No oficial</span>
               </summary>
               <div
                 role="note"
                 class="mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[#D97706] bg-[#FFFBEB] p-3.5 text-xs leading-relaxed text-[#0F172A] shadow-lg backdrop-blur-md sm:absolute sm:top-full sm:left-0 sm:w-96"
               >
-                Archivo público de ordenanzas municipales del Concejo Deliberante de Tartagal, Provincia de Salta. Este sitio se desarrolló por iniciativa ciudadana y no es oficial. No representa a ninguna institución gubernamental. La información aquí contenida es de carácter público y se proporciona con fines informativos.
+                Buscador de normativa del Boletín Oficial de la Universidad Nacional de Salta (bo.unsa.edu.ar). Este sitio se desarrolló por iniciativa independiente y no es oficial. Los PDFs se enlazan directamente al repositorio oficial de la UNSa con fines informativos.
               </div>
             </details>
           </div>
         </div>
 
         <aside
-          aria-label="Información de coordinación legislativa"
+          aria-label="Información de la fuente documental"
           class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-4 lg:col-span-4"
         >
           <dl class="space-y-2 text-xs">
             <div class="flex items-baseline justify-between gap-3 border-b border-[#E2E8F0] pb-2">
               <dt class="font-[family-name:var(--font-mono)] font-semibold text-[#475569] uppercase">
-                Dependencia
+                Fuente
               </dt>
               <dd class="text-right font-semibold text-[#0F172A]">
-                Coordinación Legislativa
+                <a
+                  href="https://bo.unsa.edu.ar/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="underline decoration-current/30 underline-offset-2 hover:text-[#065F46]"
+                >
+                  bo.unsa.edu.ar
+                </a>
               </dd>
             </div>
             <div class="flex items-baseline justify-between gap-3 border-b border-[#E2E8F0] pb-2">
               <dt class="font-[family-name:var(--font-mono)] font-semibold text-[#475569] uppercase">
-                Sede
+                Ámbito
               </dt>
               <dd class="text-right font-medium text-[#0F172A]">
-                San Martín 354, Tartagal
+                Universidad Nacional de Salta
               </dd>
             </div>
             <div class="flex items-baseline justify-between gap-3">
               <dt class="font-[family-name:var(--font-mono)] font-semibold text-[#475569] uppercase">
-                Horario
+                Acceso
               </dt>
               <dd class="text-right font-[family-name:var(--font-mono)] font-semibold text-[#0F172A]">
-                Lun–Vie 07:30–13:00
+                Libre y digital
               </dd>
             </div>
           </dl>
@@ -176,19 +183,19 @@ const {
     <footer class="mt-12 border-t-[1.5px] border-[#0F172A] bg-white">
       <div class="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-5 font-[family-name:var(--font-mono)] text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div class="flex flex-wrap items-center gap-1.5">
-            <span>Código abierto · Desarrollado por Luz Baron</span>
-            <span aria-hidden="true">·</span>
-            <a
-              href="https://github.com/luz-baron/buscador-ordenanzas-tartagal"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-1.5 font-semibold text-[#065F46] underline decoration-current/30 underline-offset-4 transition-opacity hover:opacity-80"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" class="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
-                <path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
-              </svg>
-              <span>Ver código en GitHub</span>
-            </a>
+          <span>Código abierto · Desarrollado por Luz Baron</span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="https://github.com/luz-baron/buscador-unsa-normativa"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-1.5 font-semibold text-[#065F46] underline decoration-current/30 underline-offset-4 transition-opacity hover:opacity-80"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" class="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+            </svg>
+            <span>Ver código en GitHub</span>
+          </a>
         </div>
       </div>
     </footer>
@@ -197,7 +204,7 @@ const {
       (function () {
         function getTheme() {
           try {
-            return localStorage.getItem('tartagal-theme') === 'dark' ? 'dark' : 'frutiger';
+            return localStorage.getItem('unsa-theme') === 'dark' ? 'dark' : 'frutiger';
           } catch (e) {
             return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'frutiger';
           }
@@ -225,7 +232,7 @@ const {
           btn.addEventListener('click', function () {
             var next = document.documentElement.dataset.theme === 'dark' ? 'frutiger' : 'dark';
             try {
-              localStorage.setItem('tartagal-theme', next);
+              localStorage.setItem('unsa-theme', next);
             } catch (e) {}
             applyTheme(next);
           });
