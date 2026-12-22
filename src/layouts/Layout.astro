@@ -21,8 +21,8 @@ const {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
     <title>{title}</title>
-    <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
-    <link rel="alternate icon" type="image/png" href="/logo.png?v=2" />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg?v=3" />
+    <link rel="alternate icon" type="image/png" href="/logo.png?v=3" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -55,7 +55,7 @@ const {
       Saltar al contenido principal
     </a>
 
-    <div class="border-b-[1.5px] border-[#0F172A] bg-white">
+    <div class="relative z-50 border-b-[1.5px] border-[#0F172A] bg-white">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
         <p class="font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#0F172A] uppercase">
           Normativa · Universidad Nacional de Salta · Boletín Oficial
@@ -102,11 +102,11 @@ const {
       </div>
     </div>
 
-    <header class="border-b-[1.5px] border-[#0F172A] bg-[#FAFAFA]">
+    <header class="relative z-40 border-b-[1.5px] border-[#0F172A] bg-[#FAFAFA]">
       <div class="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12 lg:items-center lg:gap-8">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-center lg:col-span-8">
           <img
-            src="/logo.png?v=2"
+            src="/logo.png?v=3"
             alt="Logo Universidad Nacional de Salta"
             class="h-14 w-auto object-contain border-[1.5px] border-[#0F172A] bg-white p-2 rounded-[2px]"
           />
@@ -121,14 +121,14 @@ const {
             <p class="max-w-2xl text-sm leading-relaxed text-[#475569]">
               Consulta rápida de resoluciones, actas y órdenes del día del Boletín Oficial de la Universidad Nacional de Salta por número, organismo, tipo, año y palabras clave.
             </p>
-            <details class="group relative z-30 inline-block pt-0.5">
+            <details class="group relative z-50 inline-block pt-0.5">
               <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-[#D97706] bg-[#FFFBEB] px-2.5 py-1 font-[family-name:var(--font-mono)] text-[11px] font-semibold text-[#B45309] transition-opacity select-none hover:opacity-85 [&::-webkit-details-marker]:hidden">
                 <span aria-hidden="true">ⓘ</span>
                 <span>Iniciativa independiente · No oficial</span>
               </summary>
               <div
                 role="note"
-                class="mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[#D97706] bg-[#FFFBEB] p-3.5 text-xs leading-relaxed text-[#0F172A] shadow-lg backdrop-blur-md sm:absolute sm:top-full sm:left-0 sm:w-96"
+                class="mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[#D97706] bg-[#FFFBEB] p-3.5 text-xs leading-relaxed text-[#0F172A] shadow-xl backdrop-blur-md sm:absolute sm:top-full sm:left-0 sm:z-50 sm:w-96"
               >
                 Buscador de normativa del Boletín Oficial de la Universidad Nacional de Salta (bo.unsa.edu.ar). Este sitio se desarrolló por iniciativa independiente y no es oficial. Los PDFs se enlazan directamente al repositorio oficial de la UNSa con fines informativos.
               </div>
@@ -177,7 +177,7 @@ const {
       </div>
     </header>
 
-    <main id="contenido-principal" class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+    <main id="contenido-principal" class="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6">
       <slot />
     </main>
 
