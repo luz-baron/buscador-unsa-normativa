@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify';
 import { z } from 'zod';
 
-export const NormativaItemSchema = z.object({
+export const NormaItemSchema = z.object({
   id: z.string().optional(),
   organismo: z.string().catch('OTRO'),
   tipo: z.string().catch('Otro'),
@@ -12,9 +12,9 @@ export const NormativaItemSchema = z.object({
   pdfUrl: z.string().nullable().catch(null),
 });
 
-export type OrdenanzaIndexItem = z.infer<typeof NormativaItemSchema>;
+export type NormaIndexItem = z.infer<typeof NormaItemSchema>;
 
-export interface OrdenanzaCompleta {
+export interface NormaCompleta {
   id: string;
   organismo: string;
   tipo: string;
@@ -29,7 +29,7 @@ export interface OrdenanzaCompleta {
 }
 
 export interface DatasetParseResult {
-  ordenanzas: OrdenanzaCompleta[];
+  normas: NormaCompleta[];
   erroresValidacion: number;
 }
 
@@ -81,14 +81,14 @@ export function sanitizeSearchInput(query: string): string {
 
 export function parseDataset(rawNormativa: unknown): DatasetParseResult {
   if (!Array.isArray(rawNormativa)) {
-    return { ordenanzas: [], erroresValidacion: rawNormativa == null ? 0 : 1 };
+    return { normas: [], erroresValidacion: rawNormativa == null ? 0 : 1 };
   }
 
-  const ordenanzas: OrdenanzaCompleta[] = [];
+  const normas: NormaCompleta[] = [];
   let erroresValidacion = 0;
 
   rawNormativa.forEach((rawItem, idx) => {
-    const parsed = NormativaItemSchema.safeParse(rawItem);
+    const parsed = NormaItemSchema.safeParse(rawItem);
     if (!parsed.success) {
       erroresValidacion += 1;
       return;
@@ -103,7 +103,7 @@ export function parseDataset(rawNormativa: unknown): DatasetParseResult {
       sanitizePlainText(item.id) ||
       `${organismo}-${tipo}-${item.anio ?? 'SF'}-${numero}-${idx}`.replace(/\s+/g, '-');
 
-    ordenanzas.push({
+    normas.push({
       id: safeId,
       organismo,
       tipo,
@@ -118,5 +118,5 @@ export function parseDataset(rawNormativa: unknown): DatasetParseResult {
     });
   });
 
-  return { ordenanzas, erroresValidacion };
+  return { normas, erroresValidacion };
 }
