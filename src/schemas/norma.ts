@@ -56,6 +56,28 @@ export function sanitizePlainText(input: unknown): string {
   return trimmed.replace(/<[^>]*>/g, '');
 }
 
+export function isCorruptedOcr(text: string): boolean {
+  if (!text || text.length < 15) return false;
+  // Detecta exceso de símbolos raros típicos de OCR defectuoso
+  const weirdChars = (text.match(/[§¿¡«»¤°~^`_|\\*<>={}[\]]/g) || []).length;
+  const ratio = weirdChars / text.length;
+  return ratio > 0.04;
+}
+
+export function cleanNumero(rawNumero: string, anio: number | null, pdfUrl: string | null): string {
+  const clean = sanitizePlainText(rawNumero);
+  // Si el número quedó igual al año (ej. "2026/2026"), intentamos rescatar el real desde la URL
+  if (anio && (clean === `${anio}/${anio}` || clean === String(anio)) && pdfUrl) {
+    const fileName = pdfUrl.split('/').pop() || '';
+    const m = fileName.match(/(\d{1,5})[-_]?(\d{4})?\.pdf$/i);
+    if (m && m[1] && m[1] !== String(anio)) {
+      return `${m[1]}/${anio}`;
+    }
+    return 'S/N';
+  }
+  return clean || 'S/N';
+}
+
 export function sanitizeSafePdfUrl(rawUrl: string | null): string | null {
   if (!rawUrl) return null;
   const cleaned = sanitizePlainText(rawUrl);
@@ -97,8 +119,15 @@ export function parseDataset(rawNormativa: unknown): DatasetParseResult {
     const item = parsed.data;
     const organismo = sanitizePlainText(item.organismo).toUpperCase() || 'OTRO';
     const tipo = sanitizePlainText(item.tipo) || 'Otro';
-    const numero = sanitizePlainText(item.numero) || 'S/N';
     const safePdf = sanitizeSafePdfUrl(item.pdfUrl);
+    const numero = cleanNumero(item.numero, item.anio, safePdf);
+
+    const rawTitulo = sanitizePlainText(item.titulo);
+    const titulo =
+      !rawTitulo || isCorruptedOcr(rawTitulo)
+        ? `${tipo} de ${organismo}${numero !== 'S/N' ? ` N° ${numero}` : ''} (texto OCR ilegible — abrir PDF oficial)`
+        : rawTitulo;
+
     const safeId =
       sanitizePlainText(item.id) ||
       `${organismo}-${tipo}-${item.anio ?? 'SF'}-${numero}-${idx}`.replace(/\s+/g, '-');
@@ -110,11 +139,11 @@ export function parseDataset(rawNormativa: unknown): DatasetParseResult {
       numero,
       anio: item.anio,
       fecha: item.fecha ? sanitizePlainText(item.fecha) : null,
-      titulo: sanitizePlainText(item.titulo) || 'Sin descripción disponible',
+      titulo,
       disponible_digital: Boolean(safePdf),
       estado: safePdf ? 'Disponible digitalmente' : 'Sin enlace PDF',
       archivo_pdf: safePdf,
-      contenido_ocr: `${organismo} ${tipo} ${numero} ${sanitizePlainText(item.titulo)}`,
+      contenido_ocr: `${organismo} ${tipo} ${numero} ${titulo}`,
     });
   });
 
