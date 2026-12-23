@@ -1,21 +1,27 @@
 import io
 import json
+import logging
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin, urlparse
 import requests
+from requests.adapters import HTTPAdapter
 import urllib3
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+# Silencia las advertencias internas de PDFs viejos de pypdf
+logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 BASE_URL = "https://bo.unsa.edu.ar/"
-ARCHIVO_SALIDA = "normativa_unsa.json"
+ARCHIVO_SALIDA = "src/data/normativa_unsa.json"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-MAX_WORKERS = 6  # Hilos en paralelo (ajustable entre 4 y 10)
+MAX_WORKERS = 16  # Mucho más rápido (si el servidor se satura, baja a 10 o 12)
+TIMEOUT_PDF = 12  # No quedarse colgado en PDFs lentos o gigantes
 
 TIPOS_MAP = {
     "R": "Resoluciones",
@@ -25,6 +31,21 @@ TIPOS_MAP = {
     "C": "Compras",
     "P": "Presupuesto",
 }
+
+PATRON_BASURA = re.compile(r"[§¿¡«»¤°~^`_|\\*<>={}[\]]")
+_thread_local = threading.local()
+
+
+def get_session():
+    if not hasattr(_thread_local, "session"):
+        s = requests.Session()
+        adapter = HTTPAdapter(pool_connections=MAX_WORKERS, pool_maxsize=MAX_WORKERS)
+        s.mount("https://", adapter)
+        s.mount("http://", adapter)
+        s.headers.update(HEADERS)
+        _thread_local.session = s
+    return _thread_local.session
+
 
 def cargar_existentes(ruta):
     if not os.path.exists(ruta):
@@ -39,15 +60,21 @@ def cargar_existentes(ruta):
     except Exception:
         return [], set()
 
+
 def guardar_json(ruta, data):
+    carpeta = os.path.dirname(ruta)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
     tmp = ruta + ".tmp"
+    # Sin indent=2 para guardar mucho más rápido y que el archivo pese ~30% menos
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(tmp, ruta)
+
 
 def obtener_sopa(url):
     try:
-        r = requests.get(url, headers=HEADERS, timeout=15, verify=False)
+        r = get_session().get(url, timeout=15, verify=False)
         r.encoding = "latin-1"
         url_final = r.url
         if not url_final.endswith("/") and not re.search(r"\.[a-zA-Z0-9]{2,5}$", url_final):
@@ -57,16 +84,22 @@ def obtener_sopa(url):
         print(f"Error en {url}: {e}")
         return None, url
 
+
 def extraer_numero(nombre_archivo, anio):
-    m = re.search(r"(\d+)\.pdf$", nombre_archivo, re.IGNORECASE)
-    if m:
-        return f"{m.group(1)}/{anio}"
-    return nombre_archivo.replace(".pdf", "")
+    base = re.sub(r"\.pdf$", "", nombre_archivo, flags=re.IGNORECASE)
+    numeros = re.findall(r"\d+", base)
+    if not numeros:
+        return base
+    if len(numeros) >= 2 and numeros[-1] == str(anio):
+        return f"{numeros[-2]}/{anio}"
+    return f"{numeros[-1]}/{anio}"
+
 
 def extraer_organismo(url_base_lista):
     ruta = urlparse(url_base_lista).path.strip("/")
     partes = ruta.split("/")
     return partes[0].upper() if partes and partes[0] else "OTRO"
+
 
 def extraer_fecha_fila(a_tag):
     fila = a_tag.find_parent("tr")
@@ -78,6 +111,7 @@ def extraer_fecha_fila(a_tag):
     m = re.search(r"(\d{4}-\d{2}-\d{2})", texto)
     return m.group(1) if m else ""
 
+
 def recortar_limpio(texto, max_len=220):
     texto = re.sub(r"\s+", " ", texto).strip()
     if len(texto) <= max_len:
@@ -85,15 +119,23 @@ def recortar_limpio(texto, max_len=220):
     recorte = texto[:max_len].rsplit(" ", 1)[0].rstrip(",;:-.")
     return recorte + "..."
 
-def extraer_titulo_pdf(url_pdf):
+
+def es_ocr_corrupto(texto):
+    if not texto or len(texto) < 15:
+        return False
+    basura = len(PATRON_BASURA.findall(texto))
+    return (basura / len(texto)) > 0.03
+
+
+def extraer_titulo_pdf(url_pdf, tipo, organismo, numero):
     try:
-        r = requests.get(url_pdf, headers=HEADERS, timeout=25, verify=False)
+        r = get_session().get(url_pdf, timeout=TIMEOUT_PDF, verify=False)
         if r.status_code != 200:
             return f"HTTP {r.status_code} al descargar"
         if not r.content.startswith(b"%PDF"):
             return "El servidor no devolvió un PDF válido"
 
-        reader = PdfReader(io.BytesIO(r.content))
+        reader = PdfReader(io.BytesIO(r.content), strict=False)
         if not reader.pages:
             return "Sin páginas legibles"
 
@@ -101,6 +143,9 @@ def extraer_titulo_pdf(url_pdf):
         texto = re.sub(r"\s+", " ", texto).strip()
         if not texto:
             return "PDF escaneado (sin texto extraíble)"
+
+        if es_ocr_corrupto(texto):
+            return f"{tipo} de {organismo} N° {numero} (texto OCR ilegible — ver PDF oficial)"
 
         m = re.search(r"(?:VISTO|REF\.?)\s*:?\s*(.{20,400})", texto, re.IGNORECASE)
         if m:
@@ -110,10 +155,16 @@ def extraer_titulo_pdf(url_pdf):
     except Exception as e:
         return f"Error: {type(e).__name__}"
 
+
 def procesar_item(item):
-    titulo = extraer_titulo_pdf(item["pdfUrl"])
-    item["titulo"] = titulo
+    item["titulo"] = extraer_titulo_pdf(
+        item["pdfUrl"],
+        item["tipo"],
+        item["organismo"],
+        item["numero"],
+    )
     return item
+
 
 def extraer_normativa(limite_paginas=None, limite_pdfs_por_pagina=None, anios_filtro=None):
     resultados, urls_existentes = cargar_existentes(ARCHIVO_SALIDA)
@@ -176,7 +227,6 @@ def extraer_normativa(limite_paginas=None, limite_pdfs_por_pagina=None, anios_fi
                 break
 
         if not pendientes:
-            print("  Sin PDFs nuevos en este listado.")
             continue
 
         print(f"  Descargando {len(pendientes)} PDFs nuevos con {MAX_WORKERS} hilos...")
@@ -186,20 +236,19 @@ def extraer_normativa(limite_paginas=None, limite_pdfs_por_pagina=None, anios_fi
             for fut in as_completed(futuros):
                 resultados.append(fut.result())
                 nuevos_ok += 1
-                if nuevos_ok % 25 == 0 or nuevos_ok == len(pendientes):
+                if nuevos_ok % 50 == 0 or nuevos_ok == len(pendientes):
                     print(f"    Progreso: {nuevos_ok}/{len(pendientes)}")
 
         guardar_json(ARCHIVO_SALIDA, resultados)
         print(f"  Guardado incremental: {len(resultados)} registros totales.")
-        time.sleep(0.3)
 
     print(f"\nFinalizado! Total en {ARCHIVO_SALIDA}: {len(resultados)} documentos.")
 
+
 if __name__ == "__main__":
-    # Ejemplo recomendado: empezar con 2026 y 2025.
-    # Para bajar TODO el histórico sin filtro, cambia anios_filtro=None
+    # anios_filtro=None descarga TODO el histórico disponible (saltando lo ya guardado).
     extraer_normativa(
         limite_paginas=None,
         limite_pdfs_por_pagina=None,
-        anios_filtro={2026, 2025},
+        anios_filtro=None,
     )
