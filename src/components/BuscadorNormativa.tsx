@@ -2,7 +2,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { NormativaSearchEngine, type SearchHit } from '../lib/searchEngine';
 import {
-  parseDataset,
   sanitizeSearchInput,
   type NormaCompleta,
 } from '../schemas/norma';
@@ -31,15 +30,10 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
-/** Cede el hilo principal para que el navegador pueda pintar y procesar scroll */
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
-}
-
 export function BuscadorNormativa() {
   const [normas, setNormas] = useState<NormaCompleta[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [estadoCarga, setEstadoCarga] = useState('Cargando índice de normativa UNSa…');
+  const [estadoCarga, setEstadoCarga] = useState('Descargando archivo de normativa UNSa…');
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
@@ -56,7 +50,6 @@ export function BuscadorNormativa() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
 
-  // Atajo "/" para enfocar el buscador
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (
@@ -76,7 +69,6 @@ export function BuscadorNormativa() {
     return () => document.removeEventListener('keydown', handleKey);
   }, [seleccionada]);
 
-  // Debounce de 200 ms para no trabar al escribir ni al hacer scroll
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(query);
@@ -84,42 +76,47 @@ export function BuscadorNormativa() {
     return () => clearTimeout(timer);
   }, [query]);
 
-  // Carga asíncrona cediendo frames al navegador para no congelar el scroll
   useEffect(() => {
     let active = true;
-    async function cargarDatos() {
-      try {
-        setCargando(true);
-        setErrorCarga(null);
-        setEstadoCarga('Descargando archivo de normativa UNSa…');
+    setCargando(true);
+    setErrorCarga(null);
+    setEstadoCarga('Descargando e indexando en segundo plano…');
 
-        await nextFrame();
-        const res = await fetch('/data/normativa_unsa.json');
-        if (!res.ok) throw new Error('No se pudo cargar normativa_unsa.json');
+    const worker = new Worker('/worker-normativa.js');
 
-        setEstadoCarga('Procesando registros…');
-        await nextFrame();
-        const raw: unknown = await res.json();
-        if (!active) return;
-
-        setEstadoCarga('Indexando documentos…');
-        await nextFrame();
-        const parsed = parseDataset(raw);
-        if (!active) return;
-
-        setNormas(parsed.normas);
-      } catch (err) {
-        if (!active) return;
-        setErrorCarga(
-          err instanceof Error ? err.message : 'Error inesperado al cargar la normativa.',
-        );
-      } finally {
-        if (active) setCargando(false);
+    worker.onmessage = (event: MessageEvent<{ ok: boolean; data?: NormaCompleta[]; error?: string }>) => {
+      if (!active) {
+        worker.terminate();
+        return;
       }
-    }
-    void cargarDatos();
+
+      if (event.data.ok && Array.isArray(event.data.data)) {
+        setEstadoCarga('Finalizando…');
+        requestAnimationFrame(() => {
+          if (!active) return;
+          setNormas(event.data.data ?? []);
+          setCargando(false);
+        });
+      } else {
+        setErrorCarga(event.data.error ?? 'Error inesperado al cargar la normativa.');
+        setCargando(false);
+      }
+
+      worker.terminate();
+    };
+
+    worker.onerror = (err) => {
+      if (!active) return;
+      setErrorCarga(err.message || 'No se pudo iniciar el worker de carga.');
+      setCargando(false);
+      worker.terminate();
+    };
+
+    worker.postMessage('start');
+
     return () => {
       active = false;
+      worker.terminate();
     };
   }, []);
 
