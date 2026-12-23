@@ -237,4 +237,315 @@ export function BuscadorNormativa() {
                 !searchFocused && (
                   <kbd
                     aria-hidden="true"
-                    class="pointer-events-none absolute right-4 rounded-[2px] border border-[#0F172A] bg-white px-2 py-0.5 font-[family-name:var(--font-mono)] text-xs font-semibold text-[#0F1
+                    class="pointer-events-none absolute right-4 rounded-[2px] border border-[#0F172A] bg-white px-2 py-0.5 font-[family-name:var(--font-mono)] text-xs font-semibold text-[#0F172A]"
+                  >
+                    /
+                  </kbd>
+                )
+              )}
+            </div>
+
+            <div class="space-y-2">
+              {liveSuggestions.length > 0 ? (
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#065F46]">
+                    Sugerencias:
+                  </span>
+                  {liveSuggestions.map((sug) => (
+                    <motion.button
+                      key={sug}
+                      type="button"
+                      onClick={() => applySuggestion(sug)}
+                      whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+                      class="rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-2.5 py-1 text-xs font-semibold text-[#065F46] transition-colors hover:bg-[#065F46] hover:text-white"
+                    >
+                      {sug}
+                    </motion.button>
+                  ))}
+                </div>
+              ) : (
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#475569]">
+                    Temas:
+                  </span>
+                  {topicSuggestions.map((topic) => (
+                    <motion.button
+                      key={topic}
+                      type="button"
+                      onClick={() => applySuggestion(topic)}
+                      whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+                      class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-2.5 py-1 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#0F172A] hover:text-white"
+                    >
+                      {topic}
+                    </motion.button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <aside class="grid grid-cols-3 gap-2.5 border-t border-[#CBD5E1] pt-4 lg:col-span-4 lg:grid-cols-1 lg:border-t-0 lg:border-l-[1.5px] lg:border-l-[#0F172A] lg:pt-0 lg:pl-6">
+            <div class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3.5 py-2.5">
+              <p class="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider text-[#475569] uppercase">
+                Total indexadas
+              </p>
+              <p class="mt-0.5 font-[family-name:var(--font-mono)] text-2xl font-semibold text-[#0F172A]">
+                <AnimatedCounter value={stats.total} />
+              </p>
+            </div>
+            <div class="rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-3.5 py-2.5">
+              <p class="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider text-[#065F46] uppercase">
+                Organismos
+              </p>
+              <p class="mt-0.5 font-[family-name:var(--font-mono)] text-xl font-semibold text-[#065F46]">
+                <AnimatedCounter value={stats.organismos} />
+              </p>
+            </div>
+            <div class="rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] px-3.5 py-2.5">
+              <p class="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider text-[#B45309] uppercase">
+                Tipos de doc.
+              </p>
+              <p class="mt-0.5 font-[family-name:var(--font-mono)] text-xl font-semibold text-[#B45309]">
+                <AnimatedCounter value={stats.tipos} />
+              </p>
+            </div>
+          </aside>
+        </div>
+
+        <div class="mt-6 grid gap-4 border-t-[1.5px] border-[#0F172A] pt-5 sm:grid-cols-2 lg:grid-cols-12">
+          <div class="lg:col-span-3">
+            <label
+              htmlFor="filtro-organismo"
+              class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+            >
+              Organismo
+            </label>
+            <select
+              id="filtro-organismo"
+              value={organismo}
+              onChange={(e) => {
+                setOrganismo(e.currentTarget.value);
+                setLimiteVisible(PAGE_SIZE);
+              }}
+              class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm font-semibold text-[#0F172A]"
+            >
+              <option value="TODOS">Todos</option>
+              {organismos.map((org) => (
+                <option key={org} value={org}>
+                  {org}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div class="lg:col-span-3">
+            <label
+              htmlFor="filtro-tipo"
+              class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+            >
+              Tipo de documento
+            </label>
+            <select
+              id="filtro-tipo"
+              value={tipo}
+              onChange={(e) => {
+                setTipo(e.currentTarget.value);
+                setLimiteVisible(PAGE_SIZE);
+              }}
+              class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm font-semibold text-[#0F172A]"
+            >
+              <option value="TODOS">Todos</option>
+              {tipos.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label
+              htmlFor="filtro-anio"
+              class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+            >
+              Año
+            </label>
+            <select
+              id="filtro-anio"
+              value={anio ?? ''}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                setAnio(val ? Number.parseInt(val, 10) : null);
+                setLimiteVisible(PAGE_SIZE);
+              }}
+              class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm font-semibold text-[#0F172A]"
+            >
+              <option value="">Todos</option>
+              {years.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label
+              htmlFor="filtro-desde"
+              class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+            >
+              Desde
+            </label>
+            <input
+              id="filtro-desde"
+              type="date"
+              value={fechaDesde}
+              onInput={(e) => {
+                setFechaDesde(e.currentTarget.value);
+                setLimiteVisible(PAGE_SIZE);
+              }}
+              class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-[#0F172A]"
+            />
+          </div>
+
+          <div class="lg:col-span-2">
+            <label
+              htmlFor="filtro-hasta"
+              class="block font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider text-[#475569] uppercase"
+            >
+              Hasta
+            </label>
+            <input
+              id="filtro-hasta"
+              type="date"
+              value={fechaHasta}
+              onInput={(e) => {
+                setFechaHasta(e.currentTarget.value);
+                setLimiteVisible(PAGE_SIZE);
+              }}
+              class="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#0F172A] bg-[#FAFAFA] px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-[#0F172A]"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Resultados de normativa UNSa" class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b-[1.5px] border-[#0F172A] pb-3 text-sm">
+          <p aria-live="polite" class="font-[family-name:var(--font-mono)] font-semibold text-[#0F172A]">
+            {cargando
+              ? estadoCarga
+              : `${hits.length.toLocaleString('es-AR')} ${
+                  hits.length === 1 ? 'documento encontrado' : 'documentos encontrados'
+                }`}
+          </p>
+          {hasActiveFilters && (
+            <motion.button
+              type="button"
+              onClick={resetFilters}
+              whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+              class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-3 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+            >
+              Restablecer filtros
+            </motion.button>
+          )}
+        </div>
+
+        {errorCarga && (
+          <div
+            role="alert"
+            class="rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-4 text-sm font-medium text-[#B45309]"
+          >
+            {errorCarga}
+          </div>
+        )}
+
+        {!cargando && !errorCarga && hits.length === 0 && (
+          <div class="rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-6 space-y-3">
+            <p class="font-[family-name:var(--font-display)] text-lg font-bold text-[#0F172A]">
+              Sin coincidencias para la búsqueda actual
+            </p>
+            <button
+              type="button"
+              onClick={resetFilters}
+              class="rounded-[2px] border-[1.5px] border-[#065F46] bg-[#065F46] px-3.5 py-1.5 text-xs font-semibold text-white"
+            >
+              Ver toda la normativa
+            </button>
+          </div>
+        )}
+
+        {visibles.length > 0 && (
+          <ol class="grid gap-3">
+            {visibles.map((hit) => {
+              const { norma, matchedTerms } = hit;
+              return (
+                <li
+                  key={norma.id}
+                  style={{ contentVisibility: 'auto', containIntrinsicSize: '0 110px' }}
+                  class="grid grid-cols-1 items-center gap-4 rounded-[2px] border-[1.5px] border-[#0F172A] bg-white p-4 sm:p-5 md:grid-cols-12"
+                >
+                  <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-[#E2E8F0] pb-2.5 md:col-span-3 md:flex-col md:border-r md:border-b-0 md:pr-4 md:pb-0">
+                    <span class="font-[family-name:var(--font-display)] text-lg font-bold tracking-tight text-[#0F172A]">
+                      N° {norma.numero}
+                    </span>
+                    <time class="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#475569]">
+                      {formatDateLabel(norma.fecha, norma.anio)}
+                    </time>
+                  </div>
+
+                  <div class="min-w-0 space-y-1.5 md:col-span-6">
+                    <h3 class="font-[family-name:var(--font-display)] text-base leading-snug font-semibold text-[#0F172A] sm:text-lg">
+                      <HighlightText text={norma.titulo} terms={matchedTerms} />
+                    </h3>
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2.5 md:col-span-3 md:flex-col md:items-end">
+                    <span class="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#065F46]">
+                      <DocumentIcon class="h-3.5 w-3.5" />
+                      <span>
+                        {norma.organismo} · {norma.tipo}
+                      </span>
+                    </span>
+
+                    <motion.button
+                      type="button"
+                      onClick={() => setSeleccionada(hit)}
+                      whileTap={prefersReducedMotion ? { scale: 1 } : { scale: 0.96 }}
+                      class="inline-flex items-center gap-1.5 rounded-[2px] border-[1.5px] border-[#065F46] bg-[#065F46] px-3.5 py-2 text-xs font-semibold text-white transition-colors"
+                    >
+                      <span>Leer / Descargar</span>
+                      <ArrowRightIcon class="h-3.5 w-3.5" />
+                    </motion.button>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+
+        {hits.length > limiteVisible && (
+          <div class="flex justify-center pt-2">
+            <button
+              type="button"
+              onClick={() => setLimiteVisible((prev) => prev + PAGE_SIZE)}
+              class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-5 py-2.5 text-sm font-semibold text-[#0F172A]"
+            >
+              Mostrar más ({(hits.length - limiteVisible).toLocaleString('es-AR')} restantes)
+            </button>
+          </div>
+        )}
+      </section>
+
+      <AnimatePresence>
+        {seleccionada && (
+          <VisorNorma
+            key={seleccionada.norma.id}
+            norma={seleccionada.norma}
+            matchedTerms={seleccionada.matchedTerms}
+            onClose={() => setSeleccionada(null)}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
