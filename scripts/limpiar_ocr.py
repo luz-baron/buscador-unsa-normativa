@@ -4,7 +4,6 @@ import re
 
 RUTA_JSON = "src/data/normativa_unsa.json"
 
-# Correcciones exactas y patrones de OCR defectuoso
 REEMPLAZOS = [
     # Encabezados institucionales / secciones
     (r"\bVIS\s+TO\b", "VISTO"),
@@ -49,7 +48,7 @@ REEMPLAZOS = [
     (r"\bSecretaria\b", "Secretaría"),
     (r"\bAcademica\b", "Académica"),
 
-    # Palabras cortas y conectores muy comunes
+    # Palabras cortas y conectores
     (r"\bde!", "del"),
     (r"\be!", "el"),
     (r"\be¡\b", "el"),
@@ -83,7 +82,7 @@ REEMPLAZOS = [
     (r"\brcprcscntantc\b", "representante"),
     (r"\bcstamcnto\b", "estamento"),
 
-    # Tartagal y nombres propios / apellidos
+    # Nombres propios / localidades
     (r"\bTartagalla\b", "Tartagal"),
     (r"\bTartagalr\b", "Tartagal"),
     (r"\bTarragal\b", "Tartagal"),
@@ -142,6 +141,7 @@ REEMPLAZOS = [
     (r"\b0I\b", "01"),
     (r"\b3I\b", "31"),
     (r"\bN\"\s*", "N° "),
+    (r"\bN~", "N°"),
     (r"\bExpte\.\s*N°\s*", "Expte. N° "),
     (r"\btramit6\b", "tramitó"),
     (r"\bsolicit6\b", "solicitó"),
@@ -172,7 +172,6 @@ REEMPLAZOS = [
     (r"~\s*reprcscntantc\s+del\s+'estamento", "representante del estamento"),
 ]
 
-# Reglas genéricas de OCR (por ejemplo: "ci6n" -> "ción")
 REEMPLAZOS_GENERICOS = [
     (r"([a-záéíóúñ])6n\b", r"\1ón"),
     (r"([a-záéíóúñ])6([a-záéíóúñ])", r"\1ó\2"),
@@ -198,11 +197,23 @@ def limpiar_titulo(titulo: str, tipo: str, organismo: str, numero: str) -> str:
     if es_ocr_corrupto(texto):
         return f"{tipo} de {organismo} N° {numero} (texto OCR ilegible — ver PDF oficial)"
 
+    # Eliminar secuencias alfabéticas basura muy largas (ej. "oualzyxwvuts...")
+    texto = re.sub(r"[a-zA-Z]{25,}", " ", texto)
+    # Unir sílabas cortadas con ~ (ej. "sa~ ber" -> "saber")
+    texto = re.sub(r"([a-záéíóúñ])~\s*([a-záéíóúñ])", r"\1\2", texto)
+    # Quitar puntos/viñetas repetidas de OCR (ej. "roda• .• do" -> "rodado")
+    texto = re.sub(r"[•·]{1,}\s*\.?\s*[•·]{1,}", "", texto)
+    # Quitar barras dobles o sueltas de OCR
+    texto = re.sub(r"\s*//\s*", " ", texto)
+    texto = re.sub(r"\s+/\s+", " ", texto)
+
     for patron, reemplazo in REEMPLAZOS:
         texto = re.sub(patron, reemplazo, texto, flags=re.IGNORECASE)
 
     for patron, reemplazo in REEMPLAZOS_GENERICOS:
         texto = re.sub(patron, reemplazo, texto)
+
+    texto = re.sub(r"\s+", " ", texto).strip()
 
     if texto and texto[0].islower():
         m = re.search(r"\b(VISTO|CONSIDERANDO|Que|La|El|Por)\b", texto)
@@ -216,12 +227,18 @@ def limpiar_titulo(titulo: str, tipo: str, organismo: str, numero: str) -> str:
 
 
 def main():
-    if not os.path.exists(RUTA_JSON):
-        print(f"No se encontró {RUTA_JSON}")
-        return
+    ruta = RUTA_JSON
+    if not os.path.exists(ruta):
+        # Si ya lo moviste a public/data/, lo busca ahí automáticamente
+        alternativa = "public/data/normativa_unsa.json"
+        if os.path.exists(alternativa):
+            ruta = alternativa
+        else:
+            print(f"No se encontró {RUTA_JSON} ni {alternativa}")
+            return
 
-    print(f"Cargando {RUTA_JSON}...")
-    with open(RUTA_JSON, "r", encoding="utf-8") as f:
+    print(f"Cargando {ruta}...")
+    with open(ruta, "r", encoding="utf-8") as f:
         datos = json.load(f)
 
     total = len(datos)
@@ -241,15 +258,14 @@ def main():
         if i % 50000 == 0 or i == total:
             print(f"  Progreso: {i}/{total} ({limpiados} corregidos)")
 
-    tmp = RUTA_JSON + ".tmp"
-    # Guardado minificado (sin indentación) para reducir el tamaño y acelerar el navegador
+    tmp = ruta + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(datos, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, RUTA_JSON)
+    os.replace(tmp, ruta)
 
-    peso_mb = os.path.getsize(RUTA_JSON) / (1024 * 1024)
+    peso_mb = os.path.getsize(ruta) / (1024 * 1024)
     print(f"\nListo! Se limpiaron {limpiados} títulos de {total} registros.")
-    print(f"Peso final de {RUTA_JSON}: {peso_mb:.2f} MB")
+    print(f"Peso final de {ruta}: {peso_mb:.2f} MB")
 
 
 if __name__ == "__main__":
