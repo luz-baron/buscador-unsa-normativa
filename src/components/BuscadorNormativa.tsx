@@ -1,6 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { NormativaSearchEngine, type SearchHit } from '../lib/searchEngine';
+import { type SearchHit } from '../lib/searchEngine';
 import {
   sanitizeSearchInput,
   type NormaCompleta,
@@ -11,6 +11,7 @@ import { ArrowRightIcon, CloseIcon, DocumentIcon, SearchIcon } from './Icons';
 import { VisorNorma } from './VisorNorma';
 
 const PAGE_SIZE = 30;
+const MAX_SCAN_SUGGESTIONS = 5000;
 
 function formatDateLabel(fecha: string | null, anio: number | null): string {
   if (fecha && /^\d{4}-\d{2}-\d{2}/.test(fecha)) {
@@ -28,6 +29,59 @@ function isEditableElement(target: EventTarget | null): boolean {
     target.tagName === 'SELECT' ||
     target.isContentEditable
   );
+}
+
+function normalizeText(value: unknown): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/** Normaliza la URL del PDF sin importar cómo venga nombrada en el JSON */
+function resolvePdfUrl(raw: Record<string, unknown>): string {
+  const candidate =
+    raw.archivo_pdf ??
+    raw.pdfUrl ??
+    raw.pdf_url ??
+    raw.url ??
+    raw.enlace ??
+    raw.link ??
+    raw.archivo ??
+    raw.ruta ??
+    '';
+  const str = String(candidate).trim();
+  if (!str) return '';
+  if (/^https?:\/\//i.test(str)) return str;
+  if (str.startsWith('/')) return `https://bo.unsa.edu.ar${str}`;
+  return `https://bo.unsa.edu.ar/${str}`;
+}
+
+/** Adapta cada registro crudo del JSON de forma ultrarrápida para que VisorNorma tenga archivo_pdf */
+function normalizeNorma(raw: Record<string, unknown>, index: number): NormaCompleta {
+  const pdfUrl = resolvePdfUrl(raw);
+  const numero = String(raw.numero ?? 'S/N');
+  const anio = raw.anio ? Number(raw.anio) : null;
+  const fecha = raw.fecha ? String(raw.fecha) : null;
+  const organismo = String(raw.organismo ?? 'UNSa');
+  const tipo = String(raw.tipo ?? 'Documento');
+  const titulo = String(raw.titulo ?? '');
+  const id = String(raw.id ?? `${organismo}-${tipo}-${anio ?? 'sf'}-${numero}-${index}`);
+
+  return {
+    ...(raw as unknown as NormaCompleta),
+    id,
+    numero,
+    anio,
+    fecha,
+    organismo,
+    tipo,
+    titulo,
+    archivo_pdf: pdfUrl,
+    pdfUrl,
+    url: pdfUrl,
+    pdf_url: pdfUrl,
+  } as NormaCompleta;
 }
 
 export function BuscadorNormativa() {
@@ -78,73 +132,168 @@ export function BuscadorNormativa() {
 
   useEffect(() => {
     let active = true;
-    setCargando(true);
-    setErrorCarga(null);
-    setEstadoCarga('Descargando e indexando en segundo plano…');
+    async function cargar() {
+      try {
+        setCargando(true);
+        setErrorCarga(null);
+        setEstadoCarga('Descargando archivo de normativa UNSa…');
 
-    const worker = new Worker('/worker-normativa.js');
+        const res = await fetch('/data/normativa_unsa.json');
+        if (!res.ok) {
+          throw new Error(`No se pudo cargar normativa_unsa.json (HTTP ${res.status})`);
+        }
 
-    worker.onmessage = (event: MessageEvent<{ ok: boolean; data?: NormaCompleta[]; error?: string }>) => {
-      if (!active) {
-        worker.terminate();
-        return;
-      }
+        setEstadoCarga('Leyendo documentos…');
+        const raw: unknown = await res.json();
+        if (!active) return;
 
-      if (event.data.ok && Array.isArray(event.data.data)) {
-        setEstadoCarga('Finalizando…');
-        requestAnimationFrame(() => {
-          if (!active) return;
-          setNormas(event.data.data ?? []);
+        const listaCruda: Record<string, unknown>[] = Array.isArray(raw)
+          ? (raw as Record<string, unknown>[])
+          : raw && typeof raw === 'object' && Array.isArray((raw as { normas?: unknown }).normas)
+            ? ((raw as { normas: Record<string, unknown>[] }).normas)
+            : [];
+
+        if (listaCruda.length === 0) {
+          setErrorCarga('El archivo JSON se descargó pero no contenía registros.');
           setCargando(false);
-        });
-      } else {
-        setErrorCarga(event.data.error ?? 'Error inesperado al cargar la normativa.');
+          return;
+        }
+
+        const lista = listaCruda.map((item, idx) => normalizeNorma(item, idx));
+        setNormas(lista);
+        setCargando(false);
+      } catch (err) {
+        if (!active) return;
+        setErrorCarga(
+          err instanceof Error ? err.message : 'Error inesperado al cargar la normativa.',
+        );
         setCargando(false);
       }
+    }
 
-      worker.terminate();
-    };
-
-    worker.onerror = (err) => {
-      if (!active) return;
-      setErrorCarga(err.message || 'No se pudo iniciar el worker de carga.');
-      setCargando(false);
-      worker.terminate();
-    };
-
-    worker.postMessage('start');
-
+    void cargar();
     return () => {
       active = false;
-      worker.terminate();
     };
   }, []);
 
-  const engine = useMemo(() => new NormativaSearchEngine(normas), [normas]);
-  const years = useMemo(() => engine.getAvailableYears(), [engine]);
-  const organismos = useMemo(() => engine.getAvailableOrganismos(), [engine]);
-  const tipos = useMemo(() => engine.getAvailableTipos(), [engine]);
-  const stats = useMemo(() => engine.getStats(), [engine]);
-  const topicSuggestions = useMemo(() => engine.getDynamicSuggestions(5), [engine]);
-  const liveSuggestions = useMemo(
-    () => engine.suggest(debouncedQuery, 5),
-    [engine, debouncedQuery],
-  );
+  const metadata = useMemo(() => {
+    const yearSet = new Set<number>();
+    const orgSet = new Set<string>();
+    const tipoSet = new Set<string>();
 
-  const hits = useMemo(
-    () =>
-      engine.search({
-        query: debouncedQuery,
-        anio,
-        fechaDesde,
-        fechaHasta,
-        organismo,
-        tipo,
-      }),
-    [engine, debouncedQuery, anio, fechaDesde, fechaHasta, organismo, tipo],
-  );
+    for (let i = 0; i < normas.length; i++) {
+      const n = normas[i];
+      if (n.anio) yearSet.add(Number(n.anio));
+      if (n.organismo) orgSet.add(n.organismo);
+      if (n.tipo) tipoSet.add(n.tipo);
+    }
 
-  const visibles = useMemo(() => hits.slice(0, limiteVisible), [hits, limiteVisible]);
+    return {
+      years: Array.from(yearSet).sort((a, b) => b - a),
+      organismos: Array.from(orgSet).sort((a, b) => a.localeCompare(b)),
+      tipos: Array.from(tipoSet).sort((a, b) => a.localeCompare(b)),
+      stats: {
+        total: normas.length,
+        organismos: orgSet.size,
+        tipos: tipoSet.size,
+      },
+    };
+  }, [normas]);
+
+  const { years, organismos, tipos, stats } = metadata;
+
+  const topicSuggestions = ['designación', 'equivalencia', 'beca', 'licencia', 'concurso'];
+
+  const liveSuggestions = useMemo(() => {
+    const q = normalizeText(debouncedQuery.trim());
+    if (q.length < 2 || normas.length === 0) return [];
+    const found = new Set<string>();
+    const limit = Math.min(normas.length, MAX_SCAN_SUGGESTIONS);
+    for (let i = 0; i < limit && found.size < 5; i++) {
+      const t = normas[i].titulo;
+      if (!t) continue;
+      const words = t.split(/\s+/);
+      for (const w of words) {
+        const clean = w.replace(/[^a-záéíóúñ0-9]/gi, '');
+        if (clean.length >= 4 && normalizeText(clean).startsWith(q)) {
+          found.add(clean);
+          if (found.size >= 5) break;
+        }
+      }
+    }
+    return Array.from(found);
+  }, [normas, debouncedQuery]);
+
+  const { totalHits, visibles } = useMemo(() => {
+    if (normas.length === 0) {
+      return { totalHits: 0, visibles: [] as SearchHit[] };
+    }
+
+    const qRaw = debouncedQuery.trim();
+    const terms = qRaw
+      ? normalizeText(qRaw)
+          .split(/\s+/)
+          .filter(Boolean)
+      : [];
+
+    const hasFilter =
+      terms.length > 0 ||
+      anio !== null ||
+      fechaDesde.length > 0 ||
+      fechaHasta.length > 0 ||
+      organismo !== 'TODOS' ||
+      tipo !== 'TODOS';
+
+    if (!hasFilter) {
+      return {
+        totalHits: normas.length,
+        visibles: normas.slice(0, limiteVisible).map((norma) => ({
+          norma,
+          score: 0,
+          matchedTerms: [],
+        })),
+      };
+    }
+
+    const page: SearchHit[] = [];
+    let count = 0;
+
+    for (let i = 0; i < normas.length; i++) {
+      const norma = normas[i];
+      if (organismo !== 'TODOS' && norma.organismo !== organismo) continue;
+      if (tipo !== 'TODOS' && norma.tipo !== tipo) continue;
+      if (anio !== null && Number(norma.anio) !== anio) continue;
+
+      if (fechaDesde && (!norma.fecha || norma.fecha < fechaDesde)) continue;
+      if (fechaHasta && (!norma.fecha || norma.fecha > fechaHasta)) continue;
+
+      if (terms.length > 0) {
+        const haystack = normalizeText(
+          `${norma.numero ?? ''} ${norma.titulo ?? ''} ${norma.organismo ?? ''} ${norma.tipo ?? ''}`,
+        );
+        let ok = true;
+        for (let t = 0; t < terms.length; t++) {
+          if (!haystack.includes(terms[t])) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+      }
+
+      if (page.length < limiteVisible) {
+        page.push({
+          norma,
+          score: 1,
+          matchedTerms: terms,
+        });
+      }
+      count++;
+    }
+
+    return { totalHits: count, visibles: page };
+  }, [normas, debouncedQuery, anio, fechaDesde, fechaHasta, organismo, tipo, limiteVisible]);
 
   const hasActiveFilters =
     query.trim().length > 0 ||
@@ -431,8 +580,8 @@ export function BuscadorNormativa() {
           <p aria-live="polite" class="font-[family-name:var(--font-mono)] font-semibold text-[#0F172A]">
             {cargando
               ? estadoCarga
-              : `${hits.length.toLocaleString('es-AR')} ${
-                  hits.length === 1 ? 'documento encontrado' : 'documentos encontrados'
+              : `${totalHits.toLocaleString('es-AR')} ${
+                  totalHits === 1 ? 'documento encontrado' : 'documentos encontrados'
                 }`}
           </p>
           {hasActiveFilters && (
@@ -456,7 +605,7 @@ export function BuscadorNormativa() {
           </div>
         )}
 
-        {!cargando && !errorCarga && hits.length === 0 && (
+        {!cargando && !errorCarga && totalHits === 0 && (
           <div class="rounded-[2px] border-[1.5px] border-[#D97706] bg-[#FFFBEB] p-6 space-y-3">
             <p class="font-[family-name:var(--font-display)] text-lg font-bold text-[#0F172A]">
               Sin coincidencias para la búsqueda actual
@@ -520,14 +669,14 @@ export function BuscadorNormativa() {
           </ol>
         )}
 
-        {hits.length > limiteVisible && (
+        {totalHits > limiteVisible && (
           <div class="flex justify-center pt-2">
             <button
               type="button"
               onClick={() => setLimiteVisible((prev) => prev + PAGE_SIZE)}
               class="rounded-[2px] border-[1.5px] border-[#0F172A] bg-white px-5 py-2.5 text-sm font-semibold text-[#0F172A]"
             >
-              Mostrar más ({(hits.length - limiteVisible).toLocaleString('es-AR')} restantes)
+              Mostrar más ({(totalHits - limiteVisible).toLocaleString('es-AR')} restantes)
             </button>
           </div>
         )}

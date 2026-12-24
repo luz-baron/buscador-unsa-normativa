@@ -5,9 +5,15 @@ self.onmessage = async () => {
       throw new Error(`No se pudo cargar normativa_unsa.json (HTTP ${res.status})`);
     }
     const raw = await res.json();
+    const lista = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.normas)
+        ? raw.normas
+        : [];
     self.postMessage({
       ok: true,
-      data: Array.isArray(raw) ? raw : [],
+      data: lista,
+      total: lista.length,
     });
   } catch (err) {
     self.postMessage({
